@@ -28,6 +28,7 @@ try {
     pnpm.cmd test
     if ($Package) {
         # 服务镜像单独构建，NSIS 把它放入主程序所在目录。这个流程不会安装服务。
+        & (Join-Path $PSScriptRoot 'Prepare-Installer.ps1')
         cargo.exe build --locked -p ttg-network --release
         pnpm.cmd exec tauri build --ci --config src-tauri/installer.json --bundles nsis -- --locked
         $version = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version

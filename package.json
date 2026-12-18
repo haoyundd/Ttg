@@ -9,6 +9,7 @@
     "build": "vue-tsc --noEmit && vite build",
     "lint": "eslint ui tests-ui vite.config.ts playwright.config.ts && prettier --check ui tests-ui *.ts index.html",
     "test": "playwright test",
+    "package": "pwsh.exe -NoProfile -File ./eng/Verify.ps1 -InstallBrowser -Package",
     "tauri": "tauri"
   },
   "dependencies": {

@@ -16,3 +16,30 @@ for (const name of ['TtgDesktop.exe', 'ttg-network.exe']) {
   assert.ok(extracted.equals(original), name + ' 与构建产物不一致')
   console.log(name + ' x64 verified, ' + original.length + ' bytes')
 }
+
+// 同时检查实际交给 makensis 的脚本。上游模板或配置发生回退时，不能交付残缺的包。
+const nsis = readFileSync(join('target', 'release', 'nsis', 'x64', 'installer.nsi'), 'utf8')
+const hooks = readFileSync(join('src-tauri', 'windows', 'hooks.nsh'), 'utf8')
+assert.ok(nsis.includes('windows\\hooks.nsh"'), '没有加载服务安装钩子')
+assert.ok(
+  !nsis.includes('DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run"'),
+  '检测到未经归属校验的卸载清理',
+)
+for (const [section, hook] of [
+  ['Section Install', 'PREINSTALL'],
+  ['Section Uninstall', 'PREUNINSTALL'],
+]) {
+  const begin = nsis.indexOf(section)
+  const body = nsis.slice(begin, nsis.indexOf('SectionEnd', begin))
+  const before = body.indexOf('!insertmacro CheckIfAppIsRunning')
+  assert.ok(
+    begin >= 0 && before >= 0 && before < body.indexOf('!insertmacro NSIS_HOOK_' + hook),
+    '停用服务前必须先确认退出桌面端',
+  )
+}
+assert.ok(
+  hooks.includes('TtgDesktop.exe$\\" --background') &&
+    hooks.includes('StrCmp $UpdateMode 1 ttg_keep_start'),
+  '卸载时缺少登录项归属或升级检查',
+)
+console.log('NSIS hooks verified')

@@ -1,11 +1,13 @@
 {
   "bundle": {
+    "active": true,
     "resources": {
       "../target/release/ttg-network.exe": "ttg-network.exe"
     },
     "windows": {
       "allowDowngrades": false,
       "nsis": {
+        "template": "./gen/installer.nsi",
         "installerHooks": "./windows/hooks.nsh"
       }
     }

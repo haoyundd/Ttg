@@ -17,7 +17,7 @@
     }
   },
   "bundle": {
-    "active": true,
+    "active": false,
     "targets": ["nsis"],
     "icon": ["icons/icon.png", "icons/icon.ico"],
     "publisher": "Ttg",

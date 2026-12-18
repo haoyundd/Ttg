@@ -7,9 +7,12 @@ Var TtgUpgradeNetwork
   StrCmp $0 "" ttg_pre_done
   StrCmp $0 '$\"$INSTDIR\ttg-network.exe$\"' 0 ttg_pre_conflict
   StrCmp $INSTDIR "$PROGRAMFILES64\Ttg" 0 ttg_pre_conflict
+  ; 上次更新在替换文件时中断，仍可从已校验的默认路径恢复服务。
+  IfFileExists "$INSTDIR\ttg-network.exe" 0 ttg_pre_ready
   nsExec::ExecToLog '"$INSTDIR\ttg-network.exe" --stop'
   Pop $1
   StrCmp $1 0 0 ttg_pre_conflict
+ttg_pre_ready:
   StrCpy $TtgUpgradeNetwork 1
   Goto ttg_pre_done
 ttg_pre_conflict:
