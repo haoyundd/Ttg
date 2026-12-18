@@ -1,0 +1,54 @@
+#Requires -Version 7.0
+[CmdletBinding()]
+param([switch]$InstallBrowser, [switch]$Package)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$priorPath = $env:Path
+Push-Location -LiteralPath $root
+try {
+    # 支持只安装到用户目录、尚未修改系统 PATH 的 rustup。
+    if (-not (Get-Command cargo.exe -ErrorAction SilentlyContinue)) {
+        $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
+    }
+    if (-not $IsWindows -or -not [Environment]::Is64BitOperatingSystem) {
+        throw '请在 Windows x64 检查桌面应用'
+    }
+    $cache = Join-Path $root 'artifacts\pnpm-store'
+    pnpm.cmd install --frozen-lockfile --store-dir $cache
+    if ($InstallBrowser) {
+        pnpm.cmd exec playwright install chromium --only-shell
+    }
+    cargo.exe fmt --all --check
+    cargo.exe clippy --locked --workspace --all-targets -- -D warnings
+    cargo.exe test --locked --workspace
+    pnpm.cmd lint
+    pnpm.cmd build
+    pnpm.cmd test
+    if ($Package) {
+        # 服务镜像单独构建，NSIS 把它放入主程序所在目录。这个流程不会安装服务。
+        cargo.exe build --locked -p ttg-network --release
+        pnpm.cmd exec tauri build --ci --config src-tauri/installer.json --bundles nsis -- --locked
+        $version = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
+        $name = "Ttg_$($version)_x64-setup.exe"
+        $installer = Join-Path $root "target\release\bundle\nsis\$name"
+        $sevenZip = (Get-Command 7z.exe -ErrorAction SilentlyContinue).Source
+        if (-not $sevenZip) { $sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe' }
+        if (-not (Test-Path -LiteralPath $sevenZip)) { throw '需要 7-Zip 校验 NSIS 包内容' }
+        $stage = Join-Path $root ('artifacts\checks\' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $stage | Out-Null
+        & $sevenZip e $installer "-o$stage" TtgDesktop.exe ttg-network.exe -y
+        node.exe eng/check-package.mjs $stage
+        $destination = Join-Path $root "artifacts\$version"
+        New-Item -ItemType Directory -Path $destination -Force | Out-Null
+        Copy-Item -LiteralPath $installer -Destination $destination
+        $hash = (Get-FileHash -LiteralPath (Join-Path $destination $name) -Algorithm SHA256).Hash
+        if ($hash -ne (Get-FileHash -LiteralPath $installer).Hash) { throw '交付文件校验失败' }
+        "$hash  $name" | Set-Content -LiteralPath (Join-Path $destination "$name.sha256") -Encoding ascii
+        Write-Output "已校验 $name  SHA-256 $hash"
+    }
+} finally {
+    Pop-Location
+    $env:Path = $priorPath
+}
