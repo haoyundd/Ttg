@@ -1,0 +1,296 @@
+//! 非阻塞本地消息管道，双方校验身份。客户端的固定请求只有心跳和本机代理端口。
+use super::{
+    creation_second, image_path, owned, process_handle, protocol::*, proxy_ports, session, user_sid,
+};
+use anyhow::{Result, ensure};
+use std::{
+    io,
+    os::windows::io::{AsRawHandle, OwnedHandle},
+    ptr::{null, null_mut},
+    time::{Duration, Instant},
+};
+use windows_sys::{
+    Win32::{
+        Foundation::*,
+        Security::{Authorization::*, SECURITY_ATTRIBUTES},
+        Storage::FileSystem::*,
+        System::{Pipes::*, Services::*},
+    },
+    core::w,
+};
+
+pub const SERVICE: &str = "TtgNetwork";
+const PIPE: windows_sys::core::PCWSTR = w!("\\\\.\\pipe\\Ttg.Network.v3");
+
+pub struct Pipe(OwnedHandle);
+
+impl Pipe {
+    fn raw(&self) -> HANDLE {
+        self.0.as_raw_handle()
+    }
+
+    /// 限制到系统账户和本机交互式用户，客户端无创建第二个管道实例的权限。
+    pub fn listen() -> Result<Self> {
+        unsafe {
+            let mut desc = null_mut();
+            if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                w!("D:P(A;;GA;;;SY)(A;;0x120183;;;IU)"),
+                SDDL_REVISION_1,
+                &mut desc,
+                null_mut(),
+            ) == 0
+            {
+                return Err(io::Error::last_os_error().into());
+            }
+            let attrs = SECURITY_ATTRIBUTES {
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: desc,
+                bInheritHandle: 0,
+            };
+            let result = owned(CreateNamedPipeW(
+                PIPE,
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                PIPE_TYPE_MESSAGE
+                    | PIPE_READMODE_MESSAGE
+                    | PIPE_NOWAIT
+                    | PIPE_REJECT_REMOTE_CLIENTS,
+                1,
+                (CAPACITY * 2) as u32,
+                1024,
+                0,
+                &attrs,
+            ));
+            LocalFree(desc);
+            Ok(Self(result?))
+        }
+    }
+    pub fn connected(&self) -> Result<bool> {
+        unsafe {
+            if ConnectNamedPipe(self.raw(), null_mut()) != 0 {
+                return Ok(true);
+            }
+            match GetLastError() {
+                ERROR_PIPE_CONNECTED => Ok(true),
+                ERROR_PIPE_LISTENING => Ok(false),
+                _ => Err(io::Error::last_os_error().into()),
+            }
+        }
+    }
+
+    /// 服务只接受与自身位于同一受保护安装目录的正式客户端；用 OS 返回的进程和会话号。
+    pub fn authenticate(&self) -> Result<Peer> {
+        let (mut pid, mut id) = (0, 0);
+        unsafe {
+            ensure!(
+                GetNamedPipeClientProcessId(self.raw(), &mut pid) != 0
+                    && GetNamedPipeClientSessionId(self.raw(), &mut id) != 0
+                    && id > 0
+                    && Some(id) == session(pid),
+                "无效会话"
+            );
+        }
+        let handle = process_handle(pid)?;
+        let path = image_path(&handle).ok_or_else(|| anyhow::anyhow!("无法校验应用"))?;
+        let expected = std::env::current_exe()?.with_file_name("ttg.exe");
+        ensure!(
+            path.canonicalize()? == expected.canonicalize()?,
+            "客户端不属于此安装目录"
+        );
+        let sid = user_sid(&handle).ok_or_else(|| anyhow::anyhow!("无法校验用户"))?;
+        Ok(Peer {
+            id,
+            sid,
+            _process: handle,
+        })
+    }
+
+    /// 客户端验证管道服务端 PID 与系统服务管理器中的进程一致，防止本地冒充。
+    pub fn connect() -> Result<Self> {
+        let pid = service_pid().ok_or_else(|| anyhow::anyhow!("服务未安装或未运行"))?;
+        unsafe {
+            let pipe = Self(owned(CreateFileW(
+                PIPE,
+                FILE_READ_DATA | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
+                0,
+                null(),
+                OPEN_EXISTING,
+                SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+                null_mut(),
+            ))?);
+            let mut actual = 0;
+            ensure!(
+                GetNamedPipeServerProcessId(pipe.raw(), &mut actual) != 0 && actual == pid,
+                "网络服务身份不符"
+            );
+            let mode = PIPE_READMODE_MESSAGE | PIPE_NOWAIT;
+            ensure!(
+                SetNamedPipeHandleState(pipe.raw(), &mode, null(), null()) != 0,
+                "无法设置管道状态"
+            );
+            Ok(pipe)
+        }
+    }
+
+    pub fn send(&self, bytes: &[u8]) -> Result<()> {
+        let mut written = 0;
+        let ok = unsafe {
+            WriteFile(
+                self.raw(),
+                bytes.as_ptr(),
+                bytes.len() as u32,
+                &mut written,
+                null_mut(),
+            )
+        };
+        ensure!(
+            ok != 0 && written as usize == bytes.len(),
+            "网络服务写入中断"
+        );
+        Ok(())
+    }
+
+    /// 一条消息恰好对应一帧。非阻塞读空与对端退出分开处理。
+    pub fn receive<'a>(&self, buf: &'a mut [u8]) -> Result<Option<&'a [u8]>> {
+        let mut size = 0;
+        let ok = unsafe {
+            ReadFile(
+                self.raw(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                &mut size,
+                null_mut(),
+            )
+        };
+        if ok == 0 {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(ERROR_NO_DATA as i32) {
+                return Ok(None);
+            }
+            return Err(error.into());
+        }
+        ensure!(size > 0, "管道消息为空");
+        Ok(Some(&buf[..size as usize]))
+    }
+}
+
+/// 服务只返回当前用户会话的 PID。系统服务统一归到系统，其他用户的数据不发送。
+pub struct Peer {
+    id: u32,
+    sid: String,
+    _process: OwnedHandle,
+}
+impl Peer {
+    pub fn visible_pid(&self, pid: u32, at: i64) -> Option<u32> {
+        if pid == 0 || pid == 4 {
+            return Some(pid);
+        }
+        match session(pid) {
+            Some(0) => Some(4),
+            Some(id) if id == self.id => {
+                let process = process_handle(pid).ok()?;
+                if user_sid(&process).as_ref() != Some(&self.sid) {
+                    return None;
+                }
+                if creation_second(&process)? > at {
+                    Some(0)
+                } else {
+                    Some(pid)
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
+/// 不向普通应用授予控制系统服务的权限，只查询运行状态。
+fn service_pid() -> Option<u32> {
+    unsafe {
+        let mgr = OpenSCManagerW(null(), null(), SC_MANAGER_CONNECT);
+        if mgr.is_null() {
+            return None;
+        }
+        let svc = OpenServiceW(mgr, w!("TtgNetwork"), SERVICE_QUERY_STATUS);
+        CloseServiceHandle(mgr);
+        if svc.is_null() {
+            return None;
+        }
+        let mut status = SERVICE_STATUS_PROCESS::default();
+        let mut needed = 0;
+        let ok = QueryServiceStatusEx(
+            svc,
+            SC_STATUS_PROCESS_INFO,
+            (&mut status as *mut SERVICE_STATUS_PROCESS).cast(),
+            size_of::<SERVICE_STATUS_PROCESS>() as u32,
+            &mut needed,
+        );
+        CloseServiceHandle(svc);
+        (ok != 0 && status.dwCurrentState == SERVICE_RUNNING && status.dwProcessId != 0)
+            .then_some(status.dwProcessId)
+    }
+}
+
+#[derive(Default)]
+pub struct Client {
+    pipe: Option<Pipe>,
+    last: Option<Instant>,
+    retry: Option<Instant>,
+    live: bool,
+    buffer: Vec<u8>,
+    ports: Vec<u16>,
+    ports_at: Option<Instant>,
+}
+impl Client {
+    pub fn live(&self) -> bool {
+        self.live
+    }
+    pub fn waiting(&self) -> bool {
+        self.pipe.is_some() && !self.live
+    }
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// 每秒一次心跳。失败后退避，手动重试立即生效，绝不阻塞屏幕和整机采样。
+    pub fn tick(&mut self) -> Frame {
+        if self.retry.is_some_and(|t| t > Instant::now()) {
+            return Frame::default();
+        }
+        match self.try_tick() {
+            Ok(frame) => frame,
+            Err(_) => {
+                self.reset();
+                self.retry = Some(Instant::now() + Duration::from_secs(10));
+                Frame::default()
+            }
+        }
+    }
+    fn try_tick(&mut self) -> Result<Frame> {
+        if self.pipe.is_none() {
+            self.pipe = Some(Pipe::connect()?);
+            self.last = Some(Instant::now());
+            self.buffer.resize(CAPACITY, 0);
+        }
+        let pipe = self.pipe.as_ref().unwrap();
+        if self.ports_at.is_none_or(|t| t.elapsed().as_secs() >= 10) {
+            self.ports = proxy_ports();
+            self.ports_at = Some(Instant::now());
+        }
+        pipe.send(&request(&self.ports))?;
+        let mut result = Frame::default();
+        for _ in 0..5 {
+            let Some(buf) = pipe.receive(&mut self.buffer)? else {
+                break;
+            };
+            let frame = Frame::decode(buf)?;
+            result.lost = result.lost.saturating_add(frame.lost);
+            result.rows.extend(frame.rows);
+            self.last = Some(Instant::now());
+            self.live = true;
+        }
+        ensure!(
+            self.last.is_some_and(|t| t.elapsed().as_secs() < 5),
+            "网络服务心跳已超时"
+        );
+        Ok(result)
+    }
+}
