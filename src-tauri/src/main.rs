@@ -3,6 +3,8 @@
 mod commands;
 mod engine;
 mod shell;
+#[cfg(all(test, feature = "custom-protocol"))]
+mod webview_test;
 
 use engine::Engine;
 use std::{
