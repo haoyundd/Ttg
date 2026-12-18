@@ -93,10 +93,12 @@ fn main() {
             commands::live,
             commands::report,
             commands::configure,
+            commands::configure_web,
             commands::toggle,
             commands::retry,
             commands::adopt_legacy,
             commands::save_file,
+            commands::clear_web,
             commands::clear_history
         ])
         .setup(|app| {

@@ -9,7 +9,11 @@ use std::{
 };
 use ttg_core::*;
 use ttg_storage::Store;
-use ttg_windows::{self as win, pipe::Client};
+use ttg_windows::{
+    self as win,
+    browser::{BrowserProbe, Reading},
+    pipe::Client,
+};
 
 #[derive(Serialize, Clone)]
 pub struct RatePoint {
@@ -24,6 +28,8 @@ pub struct Live {
     pub started: bool,
     pub network: &'static str,
     pub network_error: Option<String>,
+    pub web_status: &'static str,
+    pub last_web: Option<i64>,
     pub display: Option<Presence>,
     pub error: Option<String>,
     pub rates: VecDeque<RatePoint>,
@@ -42,6 +48,10 @@ pub struct Engine {
     pub sampler: Sampler,
     guard: Option<OwnedHandle>,
     client: Client,
+    browser: BrowserProbe,
+    web_salt: [u8; 32],
+    web_status: &'static str,
+    last_web: Option<i64>,
     rates: VecDeque<RatePoint>,
     speeds: BTreeMap<String, Channels>,
     pub icons: HashMap<String, Option<String>>,
@@ -60,6 +70,7 @@ impl Engine {
         std::fs::create_dir_all(&folder)?;
         let store = Store::open(&folder.join("usage.db"))?;
         let prefs = store.settings()?;
+        let web_salt = store.web_salt()?;
         let legacy = folder.parent().unwrap_or(&folder).join("usage.db");
         let mut engine = Self {
             store,
@@ -69,6 +80,10 @@ impl Engine {
             guard: None,
             sampler: Sampler::default(),
             client: Client::default(),
+            browser: BrowserProbe::default(),
+            web_salt,
+            web_status: "waiting",
+            last_web: None,
             rates: VecDeque::new(),
             speeds: BTreeMap::new(),
             icons: HashMap::new(),
@@ -123,6 +138,14 @@ impl Engine {
             started: self.prefs.started,
             network,
             network_error: self.client.diagnostic().map(str::to_owned),
+            web_status: if self.prefs.web.mode == WebMode::Off {
+                "off"
+            } else if !self.running() {
+                "paused"
+            } else {
+                self.web_status
+            },
+            last_web: self.last_web,
             display: self.display,
             error: self.fault.clone(),
             rates: self.rates.clone(),
@@ -142,7 +165,16 @@ impl Engine {
         Ok(())
     }
 
+    /// 仅清空网页基线和识别状态，不干扰应用计时与流量曲线。
+    fn reset_browser(&mut self) {
+        self.browser.reset();
+        self.sampler.reset_page();
+        self.web_status = "waiting";
+        self.last_web = None;
+    }
+
     fn disconnect(&mut self) {
+        self.reset_browser();
         self.client.reset();
         self.sampler.reset();
         self.display = None;
@@ -174,6 +206,8 @@ impl Engine {
         self.store.save_settings(&settings)?;
         if reset {
             self.disconnect();
+        } else if self.prefs.web != settings.web {
+            self.reset_browser();
         }
         if privacy {
             self.icons.clear();
@@ -217,6 +251,35 @@ impl Engine {
         self.last_second = 0;
         self.last_alert = None;
         Ok(())
+    }
+
+    /// 清理前同步内存批次，随后丢弃网页基线，防止下一次采样重放清理前的时间。
+    pub fn clear_web(&mut self, host: Option<&str>) -> Result<()> {
+        self.flush()?;
+        self.store.clear_web(host)?;
+        self.reset_browser();
+        Ok(())
+    }
+
+    /// 只将脱敏后的当前结果交给计时器。前台回到 Ttg 后仍能看到上一次识别状态。
+    fn current_page(&mut self, window: &Window, pid: u32, now: i64) -> Option<WebPage> {
+        if !window.state.lit() || !can_read_browser(&self.prefs, &window.app) {
+            return None;
+        }
+        self.web_status = match self
+            .browser
+            .read(&self.prefs, &window.app, pid, &self.web_salt)
+        {
+            Reading::Page(page) => {
+                self.last_web = Some(now);
+                self.web_status = "observed";
+                return Some(page);
+            }
+            Reading::Skipped => "skipped",
+            Reading::Unavailable => "unavailable",
+            Reading::Waiting => "waiting",
+        };
+        None
     }
 
     /// 图标仅在本机内存缓存，不允许界面提交文件路径。匿名应用连图标也不保留。
@@ -298,9 +361,10 @@ impl Engine {
                 bytes: row.traffic,
             });
         }
+        let page = self.current_page(&sample.window, pid, now);
         let bytes = self
             .sampler
-            .observe(sample, events, frame.lost, &self.prefs);
+            .observe_page(sample, events, frame.lost, &self.prefs, page);
         self.rates.push_back(RatePoint { at: now, bytes });
         while self.rates.front().is_some_and(|x| x.at <= now - 60) {
             self.rates.pop_front();

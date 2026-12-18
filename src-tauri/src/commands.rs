@@ -65,6 +65,8 @@ pub struct Query {
     app: Option<String>,
     timeline: bool,
     compare: bool,
+    #[serde(default)]
+    web: bool,
 }
 #[derive(Serialize)]
 pub struct Data {
@@ -72,6 +74,7 @@ pub struct Data {
     previous: Option<ttg_core::Totals>,
     budgets: Vec<Budget>,
     icons: HashMap<String, String>,
+    web: Option<Vec<ttg_storage::WebStat>>,
 }
 
 /// 数据查询只接受日期和应用短名。统计规则和历史对比均由 Rust 统一计算。
@@ -103,7 +106,14 @@ fn read(engine: MutexGuard<'_, Engine>, query: &Query) -> Result<Data> {
             }
         })
         .collect();
+    // 网页信息只按需交给网站页。概览、历史对比和应用 CSV 都不需要标题。
+    let web = if query.web {
+        Some(reader.web_report(period.span, p, &pending)?)
+    } else {
+        None
+    };
     Ok(Data {
+        web,
         report,
         previous,
         budgets,
@@ -130,6 +140,8 @@ pub fn configure(
     autostart: Option<bool>,
 ) -> Response<()> {
     let mut s = lock(&state)?;
+    // 常规设置、首次开始与应用改名都不具有修改网页授权的语义。
+    prefs.web = s.prefs.web.clone();
     prefs.validate().map_err(error)?;
     if !prefs.started {
         return Err("请先完成首次设置".into());
@@ -156,6 +168,20 @@ pub fn configure(
         return Err(error(e));
     }
     Ok(())
+}
+
+/// 网站授权只能由单独的设置对话框提交，不读写系统启动项。
+#[tauri::command]
+pub fn configure_web(state: State<'_, AppState>, web: ttg_core::WebSettings) -> Response<()> {
+    let mut s = lock(&state)?;
+    if !s.prefs.started {
+        return Err("请先完成首次设置".into());
+    }
+    let next = Settings {
+        web,
+        ..s.prefs.clone()
+    };
+    s.configure(next).map_err(error)
 }
 
 #[tauri::command]
@@ -211,7 +237,8 @@ pub async fn save_file(app: AppHandle, query: Option<Query>) -> Response<bool> {
         );
         let state = app.state::<AppState>();
         let mut s = state.lock().map_err(|_| anyhow::anyhow!("无法访问数据"))?;
-        if let Some(q) = query {
+        if let Some(mut q) = query {
+            q.web = false;
             let prefs = s.prefs.clone();
             let report = read(s, &q)?.report;
             let csv = export(&report, &prefs);
@@ -231,11 +258,33 @@ pub async fn save_file(app: AppHandle, query: Option<Query>) -> Response<bool> {
     .map_err(error)
 }
 
+/// 删除范围必须在原生确认窗中明确显示，参数错误不得回退为全部删除。
+#[tauri::command]
+pub async fn clear_web(app: AppHandle, host: Option<String>) -> Response<bool> {
+    tauri::async_runtime::spawn_blocking(move||{
+        let scope=match host.as_deref(){
+            Some(value) if ttg_core::domain(value).as_deref()==Some(value)=>value,
+            Some(_)=>return Err("无效的网站域名".to_string()),
+            None=>"全部网站",
+        };
+        let approved=app.dialog()
+            .message(format!("将永久删除「{scope}」所有日期的网页标题和网站统计。应用时间、流量和已有备份不受影响。继续记录时会产生新数据。"))
+            .title("清除网站记录？")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom("永久清除".into(),"取消".into()))
+            .blocking_show();
+        if !approved {return Ok(false)}
+        let state=app.state::<AppState>();
+        lock(&state)?.clear_web(host.as_deref()).map_err(error)?;
+        Ok(true)
+    }).await.map_err(error)?
+}
+
 #[tauri::command]
 pub async fn clear_history(app: AppHandle) -> Response<bool> {
     tauri::async_runtime::spawn_blocking(move || {
         let approved = app.dialog()
-            .message("将永久清除新版的使用记录、流量和提醒历史，保留设置。建议先备份，旧版数据不会被修改。")
+            .message("将永久清除新版的应用、网站、流量和提醒历史，保留设置。建议先备份，旧版数据不会被修改。")
             .title("清空全部历史？")
             .kind(MessageDialogKind::Warning)
             .buttons(MessageDialogButtons::OkCancelCustom("永久清除".into(), "取消".into()))
@@ -249,4 +298,82 @@ pub async fn clear_history(app: AppHandle) -> Response<bool> {
     })
     .await
     .map_err(error)?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ttg_core::{Adapters, Presence, Sample, WebMode, WebPage, Window};
+
+    /// 只向临时库提供构造样本，不获取真实前台窗口、系统自启或采集互斥量。
+    #[test]
+    fn web_report_is_opt_in_and_erased_history_cannot_reappear() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut engine = Engine::open(dir.path().join("v2"))?;
+        assert_eq!(engine.live().web_status, "off");
+        engine.prefs.started = true;
+        engine.prefs.paused = false;
+        engine.prefs.web.mode = WebMode::Pages;
+        engine.store.save_settings(&engine.prefs)?;
+        let day = today(0);
+        let start = Period::new(day, day, 0)?.span.start;
+        let sample = |offset: i64| Sample {
+            at: start + offset,
+            tick: offset * 1000,
+            window: Window {
+                app: "chrome".into(),
+                state: Presence::Active,
+            },
+            adapters: Adapters::default(),
+            live: false,
+        };
+        let page = WebPage::identify(
+            "desk.test/path?secret=1",
+            "My document",
+            &engine.prefs.web,
+            &engine.store.web_salt()?,
+        )
+        .unwrap();
+        for i in 0..=2 {
+            engine
+                .sampler
+                .observe_page(sample(i), vec![], 0, &engine.prefs, Some(page.clone()));
+        }
+        let state = AppState::new(engine);
+        let mut query = Query {
+            first: day,
+            last: day,
+            app: None,
+            timeline: true,
+            compare: false,
+            web: false,
+        };
+        let normal = read(state.lock().unwrap(), &query)?;
+        let prefs = state.lock().unwrap().prefs.clone();
+        let csv = export(&normal.report, &prefs);
+        assert!(normal.web.is_none());
+        assert_eq!(normal.report.total.screen, 2);
+        assert!(csv.contains("chrome"));
+        for text in ["desk.test", "My document", "secret=1"] {
+            assert!(!csv.contains(text));
+            assert!(!serde_json::to_string(&normal)?.contains(text));
+            assert!(!serde_json::to_string(&state.lock().unwrap().live())?.contains(text));
+        }
+        query.web = true;
+        let detailed = read(state.lock().unwrap(), &query)?;
+        assert_eq!(detailed.web.as_ref().unwrap()[0].screen, 2);
+        assert_eq!(detailed.report.total.screen, 2);
+        {
+            let mut engine = state.lock().unwrap();
+            engine.clear_web(Some("desk.test"))?;
+            engine
+                .sampler
+                .observe_page(sample(3), vec![], 0, &prefs, None);
+            engine.flush()?;
+        }
+        let cleared = read(state.lock().unwrap(), &query)?;
+        assert!(cleared.web.unwrap().is_empty());
+        assert_eq!(cleared.report.total.screen, 3);
+        Ok(())
+    }
 }
