@@ -326,3 +326,113 @@ fn thresholds_are_independent() {
         assert_eq!(s.reminders(&b, &p).unwrap().len(), expected);
     }
 }
+
+/// 固定快照时仍在内存的批次即使随后写入，在这份报表里也要恰好出现一次。
+#[test]
+fn pending_write_does_not_double_count_on_reader() {
+    let (_dir, mut writer) = setup();
+    let pending = data();
+    let reader = writer.reader().unwrap();
+    writer.write(&pending).unwrap();
+    let report = reader
+        .report(&period(), &reader.settings().unwrap(), &pending, None, true)
+        .unwrap();
+    assert_eq!(current(&reader).total.screen, 0);
+    assert_eq!(report.total.screen, 300);
+    assert_eq!(report.total.net.bytes.rx, 1048576);
+    assert_eq!(current(&writer).total.screen, 300);
+}
+
+/// 复制期间发生的更新应该只出现在下一次备份。
+#[test]
+fn backup_is_pinned_before_later_commit() {
+    let (dir, mut writer) = setup();
+    writer.write(&data()).unwrap();
+    let locked = writer.reader().unwrap();
+    let mut batch = data();
+    batch.activities[0].start += 300;
+    batch.activities[0].end += 300;
+    batch.minutes.clear();
+    batch.flows.clear();
+    writer.write(&batch).unwrap();
+    let path = dir.path().join("stable.db");
+    locked.backup(&path).unwrap();
+    drop(locked);
+    let backup = Store::open(&path).unwrap();
+    assert_eq!(current(&backup).total.screen, 300);
+    assert_eq!(current(&writer).total.screen, 600);
+}
+
+/// 用确定性样本加速回放整日，覆盖跨小时、空闲阅读、延迟事件和上千次事务。
+#[test]
+fn replay_entire_day_then_reopen() {
+    let (dir, mut writer) = setup();
+    let span = period().span;
+    let seconds = span.end - span.start;
+    let mut sampler = Sampler::default();
+    let prefs = Settings::default();
+    let mut active = 0;
+    for n in 0..=seconds {
+        let clock = span.start + n;
+        let focus = if n / 300 % 2 == 0 { "editor" } else { "player" };
+        let idle = n % 1200 >= 900;
+        if !idle && n < seconds {
+            active += 1;
+        }
+        let source = Sample {
+            at: clock,
+            tick: n * 1000,
+            live: true,
+            adapters: Adapters::from([(
+                1,
+                Bytes {
+                    rx: n * 11,
+                    tx: n * 7,
+                },
+            )]),
+            window: Window::new(
+                Some(true),
+                Some(if idle { 360_000 } else { 0 }),
+                5,
+                focus.into(),
+            ),
+        };
+        let event = Flow {
+            at: clock - 1,
+            app: "editor".into(),
+            bytes: Channels {
+                direct: Bytes { rx: 11, tx: 7 },
+                proxy: Bytes { rx: 5, tx: 2 },
+            },
+        };
+        sampler.observe(source, vec![event], 0, &prefs);
+        if n % 60 == 0 || n == seconds {
+            writer.write(&sampler.pending).unwrap();
+            sampler.pending = Batch::default();
+        }
+    }
+    drop(writer);
+    let path = dir.path().join("current.db");
+    let size = path.metadata().unwrap().len();
+    let db = Store::open(&path).unwrap();
+    let r = current(&db);
+    println!(
+        "replay: seconds={seconds}, file_bytes={size}, activities={}",
+        r.timeline.len()
+    );
+    assert_eq!(r.total.screen, seconds);
+    assert_eq!(r.total.active, active);
+    assert_eq!(r.total.idle, seconds - active);
+    assert_eq!(r.total.net.observed, seconds);
+    assert_eq!(r.total.net.device, seconds);
+    assert_eq!(r.total.net.perapp, seconds);
+    assert_eq!(r.total.net.bytes.total(), seconds * 18);
+    assert_eq!(r.total.traffic.direct, r.total.net.bytes);
+    assert_eq!(r.total.traffic.proxy.total(), seconds * 7);
+    assert_eq!(r.total.contexts[2].direct.total(), (seconds - active) * 18);
+    assert_eq!(
+        r.slots.iter().map(|s| s.values.screen).sum::<i64>(),
+        seconds
+    );
+    assert!(size < 5 * 1024 * 1024);
+}

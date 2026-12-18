@@ -139,6 +139,18 @@ impl Store {
         Ok(())
     }
 
+    /// 在写锁内固定 WAL 读取视图，随后可以在独立线程计算长报表而不阻塞采样。
+    pub fn reader(&self) -> Result<Self> {
+        let path = self
+            .db
+            .path()
+            .filter(|p| !p.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("缺少数据文件路径"))?;
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN; SELECT id FROM preferences LIMIT 1;")?;
+        Ok(Self { db })
+    }
+
     /// 同一时间范围内的活动跨日裁剪，流量按分钟读取。避免长期运行时把整个库载入内存。
     pub fn report(
         &self,
@@ -149,11 +161,15 @@ impl Store {
         timeline: bool,
     ) -> Result<Report> {
         let mut report = Report::new(period);
-        let tx = self.db.unchecked_transaction()?;
+        let tx = self
+            .db
+            .is_autocommit()
+            .then(|| self.db.unchecked_transaction())
+            .transpose()?;
         let range = [period.span.start, period.span.end];
         let mut data = Batch::default();
         {
-            let mut rows=tx.prepare_cached("SELECT start,end,state,app FROM activity WHERE
+            let mut rows=self.db.prepare_cached("SELECT start,end,state,app FROM activity WHERE
                 start>=coalesce((SELECT max(start) FROM activity WHERE start<?1),?1) AND start<?2 AND end>?1 ORDER BY start")?;
             for row in rows.query_map(range, activity)? {
                 data.activities.push(row?);
@@ -162,7 +178,7 @@ impl Store {
                     data.activities.clear();
                 }
             }
-            let mut network = tx.prepare_cached(
+            let mut network = self.db.prepare_cached(
                 "SELECT at,rx,tx,observed,device,perapp,lost FROM network WHERE at>=?1 AND at<?2",
             )?;
             let mut rows = network.query(range)?;
@@ -185,7 +201,7 @@ impl Store {
                     data = Batch::default();
                 }
             }
-            let mut flows = tx.prepare_cached(
+            let mut flows = self.db.prepare_cached(
                 "SELECT at,app,context,rx,tx,proxy_rx,proxy_tx FROM flow WHERE at>=?1 AND at<?2",
             )?;
             let mut rows = flows.query(range)?;
@@ -215,7 +231,9 @@ impl Store {
                 }
             }
         }
-        tx.commit()?;
+        if let Some(transaction) = tx {
+            transaction.commit()?;
+        }
         report.add(period, &data, prefs, app, timeline);
         report.add(period, pending, prefs, app, timeline);
         Ok(report)
