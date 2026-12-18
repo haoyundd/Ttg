@@ -1,4 +1,5 @@
 //! Windows 专属适配层。系统原始句柄在本层内获取和释放。
+pub mod browser;
 mod desktop;
 mod icons;
 pub mod pipe;

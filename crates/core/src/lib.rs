@@ -1,8 +1,10 @@
 //! 共享统计口径。时间一律使用 UTC 秒和左闭右开区间，流量一律使用字节。
 mod report;
 mod sample;
+mod web;
 pub use report::*;
 pub use sample::*;
+pub use web::*;
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -60,6 +62,7 @@ pub struct Settings {
     pub daily_mib: i64,
     pub monthly_mib: i64,
     pub network: bool,
+    pub web: WebSettings,
     #[serde(alias = "Rules")]
     pub rules: BTreeMap<String, Rule>,
 }
@@ -76,6 +79,7 @@ impl Default for Settings {
             daily_mib: 0,
             monthly_mib: 0,
             network: true,
+            web: WebSettings::default(),
             rules: BTreeMap::new(),
         }
     }
@@ -107,6 +111,7 @@ impl Settings {
                 && quota(self.monthly_mib),
             "请检查空闲时间、每日起点和提醒额度"
         );
+        self.web.validate()?;
         ensure!(self.rules.len() <= 10000, "应用规则过多");
         for (key, r) in &self.rules {
             ensure!(
@@ -279,11 +284,15 @@ pub fn append(rows: &mut Vec<Activity>, item: Activity) {
 #[derive(Clone, Default, Debug)]
 pub struct Batch {
     pub activities: Vec<Activity>,
+    pub visits: Vec<WebVisit>,
     pub minutes: BTreeMap<i64, Minute>,
     pub flows: BTreeMap<(i64, String, Context), Channels>,
 }
 impl Batch {
     pub fn is_empty(&self) -> bool {
-        self.activities.is_empty() && self.minutes.is_empty() && self.flows.is_empty()
+        self.activities.is_empty()
+            && self.visits.is_empty()
+            && self.minutes.is_empty()
+            && self.flows.is_empty()
     }
 }

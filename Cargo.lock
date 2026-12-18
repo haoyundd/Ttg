@@ -3888,7 +3888,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "ttg"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3907,17 +3907,19 @@ dependencies = [
 
 [[package]]
 name = "ttg-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
  "chrono-tz",
  "serde",
+ "sha2",
+ "url",
 ]
 
 [[package]]
 name = "ttg-network"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "ttg-core",
@@ -3928,7 +3930,7 @@ dependencies = [
 
 [[package]]
 name = "ttg-storage"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3941,12 +3943,14 @@ dependencies = [
 
 [[package]]
 name = "ttg-windows"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "png",
+ "tempfile",
  "ttg-core",
+ "windows",
  "windows-registry",
  "windows-sys 0.61.2",
 ]

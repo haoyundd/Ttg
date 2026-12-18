@@ -7,6 +7,8 @@ edition.workspace = true
 chrono.workspace = true
 serde.workspace = true
 anyhow.workspace = true
+url = "2"
+sha2 = "0.11"
 
 [dev-dependencies]
 chrono-tz = "0.10"

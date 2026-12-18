@@ -39,6 +39,7 @@ pub struct Flow {
 pub struct Sampler {
     pub pending: Batch,
     last: Option<Sample>,
+    last_page: Option<WebPage>,
     recent: BTreeMap<i64, Window>,
     network_start: Option<i64>,
 }
@@ -47,8 +48,14 @@ impl Sampler {
     /// 切断采集基线，已经形成的批次保留到事务提交成功。
     pub fn reset(&mut self) {
         self.last = None;
+        self.last_page = None;
         self.recent.clear();
         self.network_start = None;
+    }
+
+    /// 切换网页授权或删除记录时丢弃上一秒的网页，其他统计保持连续。
+    pub fn reset_page(&mut self) {
+        self.last_page = None;
     }
 
     /// 用单调时钟检测睡眠和校时，避免跨断点补算。返回归一到每秒的网速。
@@ -59,6 +66,19 @@ impl Sampler {
         lost: i64,
         prefs: &Settings,
     ) -> Option<Bytes> {
+        self.observe_page(now, events, lost, prefs, None)
+    }
+
+    /// 网页仅细分前台浏览器已经覆盖的同一秒。迟到、暂停、升降隐私级别都不能复用上次网页。
+    pub fn observe_page(
+        &mut self,
+        now: Sample,
+        events: Vec<Flow>,
+        lost: i64,
+        prefs: &Settings,
+        page: Option<WebPage>,
+    ) -> Option<Bytes> {
+        let previous_page = self.last_page.take();
         let mut speed = None;
         let prev = self.last.take();
         let gap = prev.as_ref().map_or(-1, |p| now.at - p.at);
@@ -77,6 +97,31 @@ impl Sampler {
                     ..prev
                 });
             } else {
+                if let Some(page) = previous_page
+                    && prev.window.state.lit()
+                    && can_read_browser(prefs, &prev.window.app)
+                    && prefs.web.permits(&page.host)
+                    && (prefs.web.mode == WebMode::Pages
+                        || (page.page_id.is_empty() && page.title.is_empty()))
+                {
+                    let visit = WebVisit {
+                        start: prev.at,
+                        end: now.at,
+                        browser: prev.window.app.clone(),
+                        state: prev.window.state,
+                        page,
+                    };
+                    if let Some(tail) = self.pending.visits.last_mut()
+                        && tail.consecutive(&visit)
+                    {
+                        tail.end = visit.end;
+                        if !visit.page.title.is_empty() {
+                            tail.page.title = visit.page.title;
+                        }
+                    } else {
+                        self.pending.visits.push(visit);
+                    }
+                }
                 let mut display = prev.window.clone();
                 display.app = prefs.mask(&display.app);
                 append(
@@ -132,6 +177,9 @@ impl Sampler {
         }
         if !now.live {
             self.network_start = None;
+        }
+        if now.window.state.lit() && can_read_browser(prefs, &now.window.app) {
+            self.last_page = page;
         }
         self.last.get_or_insert(now);
         speed
