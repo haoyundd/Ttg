@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Ttg.Core/Ttg.Core.csproj" />
     <Project Path="src/Ttg.Data/Ttg.Data.csproj" />
+    <Project Path="src/Ttg.Desktop/Ttg.Desktop.csproj" />
     <Project Path="src/Ttg.Windows/Ttg.Windows.csproj" />
   </Folder>
   <Folder Name="/tests/">

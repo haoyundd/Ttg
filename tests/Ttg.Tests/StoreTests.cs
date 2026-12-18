@@ -145,7 +145,8 @@ public sealed class StoreTests : IDisposable
             cmd.ExecuteNonQuery();
         }
 
-        using (new UsageStore(Database)) { }
+        using (new UsageStore(Database))
+        { }
         using (var db = new SqliteConnection(options))
         {
             db.Open();
