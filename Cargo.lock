@@ -3950,6 +3950,7 @@ dependencies = [
  "png",
  "tempfile",
  "ttg-core",
+ "ttg-storage",
  "windows",
  "windows-registry",
  "windows-sys 0.61.2",

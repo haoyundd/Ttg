@@ -12,7 +12,10 @@ use std::{
     thread::{self, sleep},
     time::{Duration, Instant},
 };
-use ttg_core::{Settings, WebMode, WebSettings};
+use ttg_core::{
+    Adapters, Presence, Sample, Sampler, Settings, Span, WebMode, WebPage, WebSettings, Window,
+};
+use ttg_storage::Store;
 use ttg_windows::browser::{BrowserProbe, Reading};
 use windows::Win32::{
     Foundation::HWND,
@@ -94,7 +97,54 @@ fn owned_window(pid: u32) -> Option<HWND> {
     }
 }
 
-/// 一次临时进程包含两个不同域名的标签页，模拟普通窗口和隐私窗口。
+/// 将实际识别结果放进确定的计时时钟，验证相同域名不同路径在落盘后仍可分别查到。
+fn verify_timing(prefs: &Settings, app: &str, pages: Vec<WebPage>, mut store: Store) {
+    let mut sampler = Sampler::default();
+    let mut second = 0;
+    for page in pages {
+        for _ in 0..2 {
+            let sample = Sample {
+                at: second,
+                tick: second * 1000,
+                window: Window {
+                    app: app.into(),
+                    state: Presence::Active,
+                },
+                adapters: Adapters::default(),
+                live: false,
+            };
+            sampler.observe_page(sample, vec![], 0, prefs, Some(page.clone()));
+            second += 1;
+        }
+    }
+    let end = Sample {
+        at: second,
+        tick: second * 1000,
+        window: Window {
+            app: "editor".into(),
+            state: Presence::Active,
+        },
+        adapters: Adapters::default(),
+        live: false,
+    };
+    sampler.observe_page(end, vec![], 0, prefs, None);
+    store.write(&sampler.pending).unwrap();
+    let span = Span {
+        start: 0,
+        end: second,
+    };
+    let rows = store.web_report(span, prefs, &Default::default()).unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.iter().filter(|r| r.host == "one.test").count(), 2);
+    assert_eq!(
+        rows.iter().find(|r| r.title == "TTG-one").unwrap().screen,
+        4
+    );
+    assert_eq!(rows.iter().map(|r| r.screen).sum::<i64>(), 8);
+    assert_eq!(store.summary(span).unwrap().0, 8);
+}
+
+/// 普通与隐私窗口都包含两个域名，其中一个域名有两篇文章。
 fn run_window(app: &str, private: bool, port: u16) {
     let profile = tempfile::tempdir().unwrap();
     let (exe, flag, tab) = if app == "chrome" {
@@ -131,8 +181,9 @@ fn run_window(app: &str, private: bool, port: u16) {
     if private {
         cmd.arg(flag);
     }
-    for name in ["one", "two"] {
-        cmd.arg(format!("http://{name}.test:{port}/{name}?token=discard"));
+    let tabs = [("one", "one"), ("two", "two"), ("one", "article")];
+    for (site, label) in tabs {
+        cmd.arg(format!("http://{site}.test:{port}/{label}?token=discard"));
     }
     let mut browser = Browser(
         cmd.stdin(Stdio::null())
@@ -152,10 +203,13 @@ fn run_window(app: &str, private: bool, port: u16) {
         },
         ..Default::default()
     };
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&temp.path().join("web.db")).unwrap();
+    store.save_settings(&prefs).unwrap();
+    let salt = store.web_salt().unwrap();
     let start = Instant::now();
     let mut skipped = 0;
     let mut unavailable = 0;
-    let mut last = None;
     let mut tried_focus = false;
     loop {
         assert!(
@@ -167,7 +221,7 @@ fn run_window(app: &str, private: bool, port: u16) {
             "{app} private={private} tried_focus={tried_focus} skipped={skipped} unavailable={unavailable}"
         );
         sleep(Duration::from_millis(175));
-        match probe.read(&prefs, app, pid, &[42; 32]) {
+        match probe.read(&prefs, app, pid, &salt) {
             Reading::Page(page) => {
                 assert!(!private, "隐私窗口不应产生网页记录");
                 if !page.title.starts_with("TTG-") {
@@ -175,7 +229,6 @@ fn run_window(app: &str, private: bool, port: u16) {
                 }
                 assert!(matches!(page.host.as_str(), "one.test" | "two.test"));
                 assert!(!page.page_id.is_empty());
-                last = Some(page);
                 break;
             }
             Reading::Skipped => {
@@ -204,20 +257,15 @@ fn run_window(app: &str, private: bool, port: u16) {
             let root = uia.ElementFromHandle(hwnd).unwrap();
             assert_eq!(root.CurrentProcessId().unwrap() as u32, pid);
             assert!(root.CurrentName().unwrap().to_string().contains("TTG-"));
-            assert_eq!(probe.read(&prefs, app, pid, &[42; 32]), Reading::Skipped);
+            assert_eq!(probe.read(&prefs, app, pid, &salt), Reading::Skipped);
         }
         return;
     }
-    let page = last.unwrap();
-    assert_eq!(
-        page.title,
-        format!("TTG-{}", page.host.strip_suffix(".test").unwrap())
-    );
-    let target = if page.host == "one.test" {
-        "two"
-    } else {
-        "one"
-    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    assert_eq!(ttg_windows::name_at(pid, now), app);
     let hwnd = owned_window(pid).unwrap();
     // 测试窗口的标签选择通过 SelectionItem 完成，不使用键盘模拟或远程调试端口。
     unsafe {
@@ -229,40 +277,51 @@ fn run_window(app: &str, private: bool, port: u16) {
             .CreatePropertyCondition(UIA_ClassNamePropertyId, &VARIANT::from(tab))
             .unwrap();
         let items = root.FindAll(TreeScope_Descendants, &class).unwrap();
-        assert_eq!(items.Length().unwrap(), 2);
-        let index = if target == "one" { 0 } else { 1 };
-        let item = items.GetElement(index).unwrap();
-        let action: IUIAutomationSelectionItemPattern = item
-            .GetCurrentPatternAs(UIA_SelectionItemPatternId)
-            .unwrap();
-        action.Select().unwrap();
-        for _ in 0..40 {
-            sleep(Duration::from_millis(140));
-            if let Reading::Page(next) = probe.read(&prefs, app, pid, &[42; 32])
-                && next.title == format!("TTG-{target}")
-            {
-                break;
+        assert_eq!(items.Length().unwrap(), 3);
+        let mut samples = Vec::new();
+        let mut elapsed = Duration::ZERO;
+        for index in [0, 2, 1, 0] {
+            let (site, target) = tabs[index];
+            let item = items.GetElement(index as i32).unwrap();
+            let action: IUIAutomationSelectionItemPattern = item
+                .GetCurrentPatternAs(UIA_SelectionItemPatternId)
+                .unwrap();
+            action.Select().unwrap();
+            for _ in 0..40 {
+                sleep(Duration::from_millis(140));
+                if let Reading::Page(next) = probe.read(&prefs, app, pid, &salt)
+                    && next.title == format!("TTG-{target}")
+                {
+                    break;
+                }
+            }
+            for pass in 0..2 {
+                let at = Instant::now();
+                let Reading::Page(next) = probe.read(&prefs, app, pid, &salt) else {
+                    panic!("切换标签后未读到网页")
+                };
+                elapsed += at.elapsed();
+                assert_eq!(next.title, format!("TTG-{target}"));
+                assert_eq!(next.host, format!("{site}.test"));
+                if pass == 1 {
+                    samples.push(next);
+                }
             }
         }
-        let mut elapsed = Duration::ZERO;
-        for _ in 0..8 {
-            let at = Instant::now();
-            let Reading::Page(next) = probe.read(&prefs, app, pid, &[42; 32]) else {
-                panic!("切换标签后未读到网页")
-            };
-            elapsed += at.elapsed();
-            assert_eq!(next.title, format!("TTG-{target}"));
-            assert_eq!(next.host, format!("{target}.test"));
-            assert_ne!(next.page_id, page.page_id);
-        }
-        eprintln!("{app} tab switch ok; mean read {:?}", elapsed / 8);
+        assert_ne!(samples[0].page_id, samples[1].page_id);
+        assert_eq!(samples[0], samples[3]);
+        verify_timing(&prefs, app, samples, store);
+        eprintln!(
+            "{app} three pages on two sites, timing and storage ok; mean read {:?}",
+            elapsed / 8
+        );
         prefs.web.mode = WebMode::Sites;
-        let Reading::Page(site) = probe.read(&prefs, app, pid, &[42; 32]) else {
+        let Reading::Page(site) = probe.read(&prefs, app, pid, &salt) else {
             panic!("未读到域名")
         };
         assert!(site.title.is_empty() && site.page_id.is_empty());
         prefs.web.domains.push(site.host);
-        assert_eq!(probe.read(&prefs, app, pid, &[42; 32]), Reading::Skipped);
+        assert_eq!(probe.read(&prefs, app, pid, &salt), Reading::Skipped);
         prefs.web.domains.clear();
         let filter = uia
             .CreatePropertyCondition(UIA_ClassNamePropertyId, &VARIANT::from("OmniboxViewViews"))
@@ -271,7 +330,7 @@ fn run_window(app: &str, private: bool, port: u16) {
         edit.SetFocus().unwrap();
         sleep(Duration::from_millis(150));
         assert!(edit.CurrentHasKeyboardFocus().unwrap().as_bool());
-        assert_eq!(probe.read(&prefs, app, pid, &[42; 32]), Reading::Skipped);
+        assert_eq!(probe.read(&prefs, app, pid, &salt), Reading::Skipped);
     }
 }
 
@@ -299,7 +358,9 @@ fn isolated_browsers() {
             if !buf.starts_with(b"GET ") {
                 continue;
             }
-            let label = if buf.starts_with(b"GET /one?") {
+            let label = if buf.starts_with(b"GET /article?") {
+                "article"
+            } else if buf.starts_with(b"GET /one?") {
                 "one"
             } else {
                 "two"

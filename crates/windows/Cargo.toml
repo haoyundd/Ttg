@@ -17,3 +17,4 @@ png = "0.18"
 
 [dev-dependencies]
 tempfile = "3"
+ttg-storage.workspace = true

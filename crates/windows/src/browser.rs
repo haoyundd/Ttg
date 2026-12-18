@@ -219,6 +219,9 @@ impl Inspector {
             }
             let pattern: IUIAutomationValuePattern =
                 edit.GetCurrentPatternAs(UIA_ValuePatternId)?;
+            if !req.current() || edit.CurrentHasKeyboardFocus()?.as_bool() {
+                return Ok(Reading::Skipped);
+            }
             let address = pattern.CurrentValue()?.to_string();
             if edit.CurrentHasKeyboardFocus()?.as_bool()
                 || name != view.CurrentName()?
@@ -292,19 +295,30 @@ impl BrowserProbe {
             deadline: Instant::now() + timeout,
             reply,
         };
-        if self.sender.is_none() {
-            self.sender = start()
-        }
-        let Some(sender) = &self.sender else {
-            return Reading::Unavailable;
-        };
-        if let Err(err) = sender.try_send(req) {
-            if matches!(err, mpsc::TrySendError::Disconnected(_)) {
-                self.reset()
+        let deadline = req.deadline;
+        // 长时间离开浏览器后工作线程可能已被回收。直接转发当前请求，避免漏记返回后的第一秒。
+        let unsent = if let Some(sender) = &self.sender {
+            match sender.try_send(req) {
+                Ok(()) => None,
+                Err(mpsc::TrySendError::Full(_)) => return Reading::Unavailable,
+                Err(mpsc::TrySendError::Disconnected(req)) => Some(req),
             }
-            return Reading::Unavailable;
+        } else {
+            Some(req)
+        };
+        if let Some(req) = unsent {
+            self.sender = start();
+            if !self
+                .sender
+                .as_ref()
+                .is_some_and(|s| s.try_send(req).is_ok())
+            {
+                return Reading::Unavailable;
+            }
         }
-        let result = rx.recv_timeout(timeout).unwrap_or(Reading::Unavailable);
+        let result = rx
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap_or(Reading::Unavailable);
         if foreground(pid) == Some(hwnd) {
             result
         } else {
