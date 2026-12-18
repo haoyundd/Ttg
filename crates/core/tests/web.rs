@@ -181,6 +181,11 @@ fn url_echoes_and_control_characters_do_not_become_titles() {
         "demo.test/x",
         "/x",
         "key?word=test",
+        "other.test:8080/path/to/key",
+        "回跳到 cdn.test/private",
+        "demo.test#fragment",
+        "文件 #token=abc",
+        "本机 10.0.0.1/user",
         r"D:\test",
     ] {
         assert!(page("demo.test/x", raw).title.is_empty());
@@ -190,6 +195,21 @@ fn url_echoes_and_control_characters_do_not_become_titles() {
         page("demo.test/x", &"书".repeat(500)).title.chars().count(),
         150
     );
+}
+
+#[test]
+fn title_punctuation_and_redirect_parameters_do_not_hide_a_real_page() {
+    for title in [
+        "What is Rust?",
+        "C# 教程",
+        "问题 #42",
+        "How to test? - Course",
+    ] {
+        let a = page("demo.test/lesson?next=https://secret.test/k", title);
+        assert_eq!(a.title, title);
+        assert_eq!(a.host, "demo.test");
+        assert_eq!(a.page_id, page("demo.test/lesson", "同一篇文章").page_id);
+    }
 }
 
 /// 以与生产一致的秒和毫秒时钟采样，不依赖真实系统时间。

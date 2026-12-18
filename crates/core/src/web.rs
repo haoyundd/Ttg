@@ -122,22 +122,26 @@ impl WebPage {
         {
             return None;
         }
-        // Chromium 地址栏常省略协议。只能补到没有显式协议的网络地址。
-        let full = if address.contains("://") {
+        // Chromium 常省略协议。参数里的回跳网址不能被误认成当前地址的协议或域名。
+        let (explicit, rest) = match address.split_once("://") {
+            Some((scheme, rest)) if !scheme.contains(['/', '?', '#']) => {
+                if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+                    return None;
+                }
+                (true, rest)
+            }
+            _ => (false, address),
+        };
+        let authority = rest.split(['/', '?', '#']).next()?;
+        if authority.is_empty() || authority.contains(['@', '%']) || authority.trim() != authority {
+            return None;
+        }
+        let full = if explicit {
             Url::parse(address).ok()?
         } else {
-            if address.starts_with('/') || address.split(['/', '?', '#']).next()?.contains('@') {
-                return None;
-            }
             Url::parse(&format!("https://{address}")).ok()?
         };
-        if !matches!(full.scheme(), "http" | "https")
-            || !full.username().is_empty()
-            || full.password().is_some()
-            || address
-                .split_once("://")
-                .is_some_and(|(_, s)| s.starts_with('/'))
-        {
+        if !full.username().is_empty() || full.password().is_some() {
             return None;
         }
         let host = domain(full.host_str()?)?;
@@ -201,11 +205,33 @@ impl WebPage {
         text.is_empty()
             || (text.chars().count() <= 150
                 && text.chars().all(safe_char)
-                && !text.contains("://")
-                && !text.contains(['?', '#', '\\'])
                 && !text.to_lowercase().contains(&format!("{}/", self.host))
-                && !text.starts_with('/'))
+                && !text.split_whitespace().any(looks_like_location))
     }
+}
+
+/// 拒绝地址、路径、查询串和锚点的常见回显形式。保留问句、C# 和「问题 #42」等正常标题。
+fn looks_like_location(word: &str) -> bool {
+    let token = word.trim_start_matches(['(', '[', '<', '「', '（', '"']);
+    if token.contains("://")
+        || token.contains('\\')
+        || token.starts_with('/')
+        || token
+            .split_once('?')
+            .is_some_and(|(_, query)| !query.is_empty())
+        || token.split_once('#').is_some_and(|(prefix, fragment)| {
+            fragment.contains('=') || (!prefix.is_empty() && !fragment.is_empty())
+        })
+    {
+        return true;
+    }
+    // 标题也可能包含与当前域名不同的裸链接，或者浏览器省略了 www 和端口。
+    token
+        .split_once(['/', '?', '#'])
+        .is_some_and(|(prefix, _)| {
+            let host = prefix.split(':').next().unwrap_or_default();
+            domain(host).is_some() || host.parse::<std::net::IpAddr>().is_ok()
+        })
 }
 
 /// 保留正常中英文与标点，删除可能伪装域名、干扰界面布局的字符。

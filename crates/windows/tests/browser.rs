@@ -147,21 +147,26 @@ fn verify_timing(prefs: &Settings, app: &str, pages: Vec<WebPage>, mut store: St
 /// 普通与隐私窗口都包含两个域名，其中一个域名有两篇文章。
 fn run_window(app: &str, private: bool, port: u16) {
     let profile = tempfile::tempdir().unwrap();
-    let (exe, flag, tab) = if app == "chrome" {
+    let (relative, flag, tab) = if app == "chrome" {
         (
-            PathBuf::from(env::var_os("LOCALAPPDATA").unwrap())
-                .join(r"Google\Chrome\Application\chrome.exe"),
+            r"Google\Chrome\Application\chrome.exe",
             "--incognito",
             "Tab",
         )
     } else {
         (
-            PathBuf::from(env::var_os("ProgramFiles(x86)").unwrap())
-                .join(r"Microsoft\Edge\Application\msedge.exe"),
+            r"Microsoft\Edge\Application\msedge.exe",
             "--inprivate",
             "EdgeTab",
         )
     };
+    // 同时支持按用户及整机安装。只选择指定浏览器的固定安装路径。
+    let exe = ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"]
+        .into_iter()
+        .filter_map(env::var_os)
+        .map(|folder| PathBuf::from(folder).join(relative))
+        .find(|file| file.is_file())
+        .unwrap_or_else(|| panic!("未找到测试所需的 {app}"));
     let mut cmd = Command::new(exe);
     cmd.args([
         "--no-first-run",
