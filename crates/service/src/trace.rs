@@ -161,3 +161,89 @@ impl Drop for Trace {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ttg_core::{Bytes, Channels};
+    use ttg_windows::protocol::Frame;
+
+    /// 在不注册内核跟踪的环境里，按 EVENT_RECORD 的 ABI 验证回调、时间戳和传输帧。
+    fn inject(
+        tally: &Mutex<Tally>,
+        provider: GUID,
+        pid: u32,
+        opcode: u8,
+        size: u32,
+        remote_port: u16,
+    ) {
+        let mut data = [0_u8; 32];
+        data[..4].copy_from_slice(&pid.to_le_bytes());
+        data[4..8].copy_from_slice(&size.to_le_bytes());
+        data[8..12].copy_from_slice(if remote_port == 443 {
+            &[192, 0, 2, 1]
+        } else {
+            &[127, 0, 0, 1]
+        });
+        data[16..18].copy_from_slice(&remote_port.to_be_bytes());
+        data[18..20].copy_from_slice(&51234_u16.to_be_bytes());
+        let mut record = EVENT_RECORD::default();
+        record.EventHeader.TimeStamp = (1_777_777_777 + 11_644_473_600) * 10_000_000 + 4_000_000;
+        record.EventHeader.ProviderId = provider;
+        // 系统线程代发时头部进程号与负载内的真实 PID 不同。
+        record.EventHeader.ProcessId = 4;
+        record.EventHeader.EventDescriptor.Version = 2;
+        record.EventHeader.EventDescriptor.Opcode = opcode;
+        record.UserDataLength = data.len() as _;
+        record.UserData = data.as_mut_ptr().cast();
+        record.UserContext = std::ptr::from_ref(tally).cast_mut().cast();
+        unsafe { event(&mut record) }
+    }
+    #[test]
+    fn callback_to_frame_preserves_direction_and_process() {
+        let tally = Mutex::new(Tally::new(vec![8888]));
+        inject(&tally, TcpIpGuid, 51, 10, 800, 8888);
+        inject(&tally, TcpIpGuid, 51, 11, 18862, 8888);
+        inject(&tally, TcpIpGuid, 52, 11, 20200, 443);
+        inject(&tally, UdpIpGuid, 52, 10, 1300, 443);
+        inject(&tally, GUID::from_u128(0), 51, 10, 10000, 8888);
+        let mut tally = tally.lock().unwrap();
+        let packet = tally.take(3, vec![8000]).encode().unwrap();
+        let mut frame = Frame::decode(&packet).unwrap();
+        frame.rows.sort_by_key(|r| r.pid);
+        assert_eq!(frame.rows.len(), 2);
+        assert_eq!(frame.lost, 3);
+        assert_eq!((frame.rows[0].pid, frame.rows[0].at), (51, 1_777_777_777));
+        assert_eq!(
+            frame.rows[0].traffic,
+            Channels {
+                direct: Bytes::default(),
+                proxy: Bytes { rx: 18862, tx: 800 }
+            }
+        );
+        assert_eq!(
+            frame.rows[1].traffic,
+            Channels {
+                direct: Bytes {
+                    rx: 20200,
+                    tx: 1300
+                },
+                proxy: Bytes::default()
+            }
+        );
+        assert_eq!(tally.take(0, vec![]), Frame::default());
+    }
+
+    #[test]
+    fn proxy_switch_uses_new_port_without_replaying_old_rows() {
+        let tally = Mutex::new(Tally::new(vec![7777]));
+        inject(&tally, TcpIpGuid, 51, 10, 2048, 7777);
+        let frame = tally.lock().unwrap().take(0, vec![6666]);
+        assert_eq!(frame.rows[0].traffic.proxy.tx, 2048);
+        inject(&tally, TcpIpGuid, 51, 11, 1024, 7777);
+        inject(&tally, TcpIpGuid, 51, 11, 3072, 6666);
+        let frame = tally.lock().unwrap().take(0, vec![]);
+        assert_eq!(frame.rows.len(), 1);
+        assert_eq!(frame.rows[0].traffic.proxy, Bytes { rx: 3072, tx: 0 });
+    }
+}

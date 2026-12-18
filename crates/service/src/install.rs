@@ -137,3 +137,12 @@ pub fn manage(action: &str) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn developer_build_cannot_register_as_service() {
+        // 只做目录校验，测试本身绝不访问服务管理器的写接口。
+        assert!(super::location().is_err());
+    }
+}
