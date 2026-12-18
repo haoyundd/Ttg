@@ -26,6 +26,7 @@ export interface Config {
   autostart: boolean
   canImport: boolean
   startupBlocked: boolean
+  startupUnavailable: boolean
   version: string
 }
 export interface Bytes {

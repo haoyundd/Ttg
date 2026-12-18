@@ -32,7 +32,8 @@ watch(prefs, (current) => {
   draft.value = { ...draft.value, rules: current.rules, started: current.started, paused: current.paused }
 })
 async function submit() {
-  if (await save(draft.value, start.value)) draft.value = structuredClone(prefs.value!)
+  const changed = !cfg.value?.startupUnavailable && start.value !== cfg.value?.autostart
+  if (await save(draft.value, changed ? start.value : null)) reset()
 }
 function reset() {
   draft.value = structuredClone(prefs.value!)
@@ -49,11 +50,13 @@ function clear() {
         <label class="control"
           ><span
             >登录 Windows 后启动<small>{{
-              cfg?.startupBlocked && start
-                ? '已被系统禁用，请在任务管理器的启动应用中启用'
-                : '静默进入系统托盘，不弹出主窗口'
+              cfg?.startupUnavailable
+                ? '系统限制读取启动项，其他设置仍然可用'
+                : cfg?.startupBlocked && start
+                  ? '已被系统禁用，请在任务管理器的启动应用中启用'
+                  : '静默进入系统托盘，不弹出主窗口'
             }}</small></span
-          ><input v-model="start" type="checkbox"
+          ><input v-model="start" type="checkbox" :disabled="cfg?.startupUnavailable"
         /></label>
         <label class="control"
           ><span>关闭窗口后继续记录<small>可从托盘菜单彻底退出</small></span

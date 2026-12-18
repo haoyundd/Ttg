@@ -30,6 +30,7 @@ pub struct Config {
     autostart: bool,
     can_import: bool,
     startup_blocked: bool,
+    startup_unavailable: bool,
     version: &'static str,
 }
 
@@ -37,16 +38,16 @@ pub struct Config {
 pub fn config(state: State<'_, AppState>) -> Response<Config> {
     let s = lock(&state)?;
     let can_import = s.legacy.is_file() && s.store.can_import().map_err(error)?;
-    let autostart = if s.prefs.started {
-        startup::enabled().map_err(error)?
-    } else {
-        true
-    };
+    // 受单位策略限制时，用户仍能查看统计、编辑规则或启动不含自启的采集。
+    let current = startup::enabled();
+    let startup_unavailable = current.is_err();
+    let autostart = current.is_ok_and(|value| !s.prefs.started || value);
     Ok(Config {
         prefs: s.prefs.clone(),
         autostart,
         can_import,
         startup_blocked: startup::blocked(),
+        startup_unavailable,
         version: env!("CARGO_PKG_VERSION"),
     })
 }
@@ -123,23 +124,34 @@ pub async fn report(app: AppHandle, query: Query) -> Response<Data> {
 
 /// 只有用户主动保存时才写自启项。存储失败会恢复原来的自启状态。
 #[tauri::command]
-pub fn configure(state: State<'_, AppState>, prefs: Settings, autostart: bool) -> Response<()> {
+pub fn configure(
+    state: State<'_, AppState>,
+    mut prefs: Settings,
+    autostart: Option<bool>,
+) -> Response<()> {
     let mut s = lock(&state)?;
     prefs.validate().map_err(error)?;
     if !prefs.started {
         return Err("请先完成首次设置".into());
     }
+    // 保存应用规则时不允许较早的页面快照覆盖托盘刚刚执行的暂停。
+    if s.prefs.started {
+        prefs.paused = s.prefs.paused;
+    }
     if prefs.recording() {
         s.claim().map_err(error)?;
     }
-    let before = startup::enabled().map_err(error)?;
-    let apply = startup::set;
-    if before != autostart {
-        apply(autostart).map_err(error)?;
+    let mut rollback = None;
+    if let Some(wanted) = autostart {
+        let before = startup::enabled().map_err(error)?;
+        if before != wanted {
+            startup::set(wanted).map_err(error)?;
+            rollback = Some(before);
+        }
     }
     if let Err(e) = s.configure(prefs) {
-        if before != autostart {
-            apply(before).map_err(|failure| format!("{e}，自启项恢复失败 {failure}"))?;
+        if let Some(before) = rollback {
+            startup::set(before).map_err(|failure| format!("{e}，自启项恢复失败 {failure}"))?;
         }
         return Err(error(e));
     }
@@ -221,12 +233,20 @@ pub async fn save_file(app: AppHandle, query: Option<Query>) -> Response<bool> {
 
 #[tauri::command]
 pub async fn clear_history(app: AppHandle) -> Response<bool> {
-    tauri::async_runtime::spawn_blocking(move||{
-        if !app.dialog().message("将永久清除新版的使用记录、流量和提醒历史，保留设置。建议先备份，旧版数据不会被修改。")
-            .title("清空全部历史？").kind(MessageDialogKind::Warning)
-            .buttons(MessageDialogButtons::OkCancelCustom("永久清除".into(),"取消".into())).blocking_show(){return Ok(false);}
-        let state=app.state::<AppState>();
+    tauri::async_runtime::spawn_blocking(move || {
+        let approved = app.dialog()
+            .message("将永久清除新版的使用记录、流量和提醒历史，保留设置。建议先备份，旧版数据不会被修改。")
+            .title("清空全部历史？")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom("永久清除".into(), "取消".into()))
+            .blocking_show();
+        if !approved {
+            return Ok(false);
+        }
+        let state = app.state::<AppState>();
         lock(&state)?.clear().map_err(error)?;
         Ok(true)
-    }).await.map_err(error)?
+    })
+    .await
+    .map_err(error)?
 }

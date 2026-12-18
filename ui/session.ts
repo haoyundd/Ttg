@@ -192,7 +192,8 @@ export async function action(fn: () => Promise<unknown>, message?: string) {
     busy.value = false
   }
 }
-export async function save(settings: Settings, autostart = cfg.value?.autostart) {
+// 未操作登录启动开关时传 null，防止修改别名或额度时重写用户的系统设置。
+export async function save(settings: Settings, autostart: boolean | null = null) {
   return action(() => invoke('configure', { prefs: settings, autostart }), '设置已保存')
 }
 export async function saveRule(key: string, rule: Rule) {

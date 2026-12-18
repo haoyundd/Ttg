@@ -11,7 +11,7 @@ async function begin() {
   if (!prefs.value) return
   await save(
     { ...prefs.value, started: true, paused: false, network: welcome.value.network },
-    welcome.value.autostart,
+    cfg.value?.startupUnavailable ? null : welcome.value.autostart,
   )
 }
 function preview() {
@@ -33,11 +33,13 @@ function preview() {
     <label class="control"
       ><span
         >登录 Windows 后自动启动<small>{{
-          cfg?.startupBlocked && welcome.autostart
-            ? '请在任务管理器的启动应用中启用 Ttg。'
-            : '静默进入托盘，保留上次的暂停状态。'
+          cfg?.startupUnavailable
+            ? '系统限制读取启动项，本次跳过自动启动。'
+            : cfg?.startupBlocked && welcome.autostart
+              ? '请在任务管理器的启动应用中启用 Ttg。'
+              : '静默进入托盘，保留上次的暂停状态。'
         }}</small></span
-      ><input v-model="welcome.autostart" type="checkbox"
+      ><input v-if="!cfg?.startupUnavailable" v-model="welcome.autostart" type="checkbox"
     /></label>
     <label class="control"
       ><span>统计分应用流量<small>需安装可选网络服务。服务不可用时仍可统计整机流量。</small></span

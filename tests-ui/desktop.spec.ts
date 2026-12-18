@@ -4,7 +4,14 @@ import type { Settings, Query } from '../ui/models'
 // 测试数据只注入 Playwright 页面的 IPC 边界，不参与生产构建，也不访问真实历史。
 async function open(
   page: Page,
-  mode: 'fresh' | 'history' | 'offline' | 'empty' | 'unknownDisplay' | 'unknownInput' = 'history',
+  mode:
+    | 'fresh'
+    | 'history'
+    | 'offline'
+    | 'empty'
+    | 'unknownDisplay'
+    | 'unknownInput'
+    | 'restricted' = 'history',
 ) {
   await page.addInitScript((mode) => {
     const empty = mode === 'empty' || mode === 'fresh'
@@ -34,7 +41,9 @@ async function open(
     const config = {
       version: '0.2.0',
       canImport: mode === 'fresh',
-      autostart: true,
+      autostart: mode !== 'restricted',
+      startupUnavailable: mode === 'restricted',
+      startupBlocked: false,
       prefs: {
         started: mode !== 'fresh',
         paused: mode === 'fresh',
@@ -106,7 +115,10 @@ async function open(
     Object.defineProperty(window, '__TAURI_INTERNALS__', {
       value: {
         metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
-        async invoke(command: string, args: { query: Query; prefs: Settings; autostart: boolean }) {
+        async invoke(
+          command: string,
+          args: { query: Query; prefs: Settings; autostart: boolean | null },
+        ) {
           if (command === 'config') return JSON.parse(JSON.stringify(config))
           if (command === 'live')
             return {
@@ -157,8 +169,9 @@ async function open(
                   ],
             }
           if (command === 'configure') {
+            if (mode === 'restricted' && args.autostart !== null) throw new Error('不应修改启动项')
             config.prefs = JSON.parse(JSON.stringify(args.prefs))
-            config.autostart = args.autostart
+            if (args.autostart !== null) config.autostart = args.autostart
             return
           }
           if (command === 'toggle') {
@@ -358,4 +371,29 @@ test('网络与本机代理可分开查看，应用可按上传和实时网速�
   await page.getByRole('button', { name: '本机代理', exact: true }).click()
   await expect(page.getByText(/仅统计应用与系统显式本机代理/)).toBeVisible()
   await expect(page.locator('tbody tr').first()).toContainText('1.44 GiB')
+})
+
+test('系统策略限制自启时仍可独立保存其他设置', async ({ page }) => {
+  await open(page, 'restricted')
+  await go(page, 5)
+  await expect(page.getByText(/系统限制读取启动项/)).toBeVisible()
+  await expect(page.getByRole('checkbox').first()).toBeDisabled()
+  await page.getByLabel(/空闲判定/).fill('14')
+  await page.getByRole('button', { name: '保存设置' }).click()
+  await expect(page.getByRole('status')).toHaveText('设置已保存')
+  await go(page, 0)
+  await go(page, 5)
+  await expect(page.getByLabel(/空闲判定/)).toHaveValue('14')
+})
+test('从设置关闭自启后暂停记录，重新查看仍为关闭', async ({ page }) => {
+  await open(page)
+  await go(page, 5)
+  await page.getByRole('checkbox').first().uncheck()
+  await page.getByRole('button', { name: '保存设置' }).click()
+  await expect(page.getByRole('status')).toHaveText('设置已保存')
+  await go(page, 0)
+  await page.getByRole('button', { name: '暂停记录' }).click()
+  await go(page, 5)
+  await expect(page.getByRole('checkbox').first()).not.toBeChecked()
+  await expect(page.getByRole('button', { name: '清空', exact: true })).toBeEnabled()
 })
