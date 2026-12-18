@@ -1,11 +1,13 @@
 //! 单用户 SQLite 记录库。只在 Rust 后台打开，统计、设置和提醒分别使用短事务。
 mod quota;
 mod transfer;
+mod web;
 use anyhow::{Result, ensure};
 pub use quota::Budget;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{path::Path, time::Duration};
 use ttg_core::*;
+pub use web::WebStat;
 
 const SCHEMA: &str = include_str!("schema.sql");
 pub struct Store {
@@ -15,11 +17,12 @@ pub struct Store {
 impl Store {
     /// 新版使用独立路径。遇到其他格式直接报错，不对未知版本做写操作。
     pub fn open(path: &Path) -> Result<Self> {
-        let db = Connection::open(path)?;
+        let mut db = Connection::open(path)?;
+        db.execute_batch("PRAGMA trusted_schema=OFF;")?;
         db.busy_timeout(Duration::from_secs(3))?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         ensure!(
-            matches!(version, 0 | 3),
+            matches!(version, 0 | 3 | 4),
             "不兼容的数据库版本 {version}，原文件保持不变"
         );
         if version == 0 {
@@ -28,7 +31,12 @@ impl Store {
             ensure!(count == 0, "数据文件不是空库，拒绝初始化");
             db.execute_batch(SCHEMA)?;
         }
-        db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;")?;
+        if version != 4 {
+            web::upgrade(&mut db)?;
+        }
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;",
+        )?;
         let store = Self { db };
         store.settings()?;
         Ok(store)
@@ -135,6 +143,7 @@ impl Store {
                 ])?;
             }
         }
+        web::write_visits(&tx, data)?;
         tx.commit()?;
         Ok(())
     }
@@ -243,7 +252,7 @@ impl Store {
     pub fn clear(&mut self) -> Result<()> {
         let tx = self.db.transaction()?;
         tx.execute_batch(
-            "DELETE FROM activity; DELETE FROM network; DELETE FROM flow; DELETE FROM notices;",
+            "DELETE FROM web_visit; DELETE FROM activity; DELETE FROM network; DELETE FROM flow; DELETE FROM notices;",
         )?;
         tx.commit()?;
         self.db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
@@ -282,6 +291,7 @@ fn write_settings(db: &Connection, prefs: &Settings) -> Result<()> {
 
 /// 匿名组里同一分钟同一上下文可能已有流量，先合并再删除原行。
 fn anonymize(db: &Connection, key: &str) -> Result<()> {
+    db.execute("DELETE FROM web_visit WHERE browser=?1", [key])?;
     db.execute("UPDATE activity SET app=':private' WHERE app=?1", [key])?;
     db.execute("INSERT INTO flow SELECT at,':private',context,rx,tx,proxy_rx,proxy_tx FROM flow WHERE app=?1
         ON CONFLICT(at,app,context) DO UPDATE SET rx=rx+excluded.rx,tx=tx+excluded.tx,

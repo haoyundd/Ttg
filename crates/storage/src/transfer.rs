@@ -32,7 +32,7 @@ impl Store {
 
     pub fn can_import(&self) -> Result<bool> {
         Ok(!self.db.query_row("SELECT EXISTS(SELECT 1 FROM metadata WHERE key='imported') OR
-            EXISTS(SELECT 1 FROM activity) OR EXISTS(SELECT 1 FROM flow) OR EXISTS(SELECT 1 FROM network)",
+            EXISTS(SELECT 1 FROM web_visit) OR EXISTS(SELECT 1 FROM activity) OR EXISTS(SELECT 1 FROM flow) OR EXISTS(SELECT 1 FROM network)",
             [],|r|r.get::<_,bool>(0))? && !self.settings()?.started)
     }
 
@@ -47,6 +47,7 @@ impl Store {
         ensure!(matches!(version, 1 | 2), "只支持 Ttg 旧版数据库 v1 或 v2");
         let mut prefs = read_settings(&db)?;
         // 导入本身不代表同意记录，新版引导还应明确确认自启和服务选项。
+        prefs.web = WebSettings::default();
         prefs.started = false;
         prefs.paused = true;
         let tx = self.db.transaction()?;
