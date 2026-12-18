@@ -9,7 +9,7 @@ namespace Ttg.Data;
 /// </summary>
 public sealed class UsageStore : IDisposable
 {
-    private const int SchemaVersion = 1;
+    private const int SchemaVersion = 2;
     private readonly Lock _gate = new();
     private readonly SqliteConnection _db;
 
@@ -59,7 +59,9 @@ public sealed class UsageStore : IDisposable
 
         using var tx = _db.BeginTransaction();
         cmd.Transaction = tx;
-        cmd.CommandText = """
+        if (version == 0)
+        {
+            cmd.CommandText = """
             CREATE TABLE activity(
               start INTEGER PRIMARY KEY, end INTEGER NOT NULL CHECK(end>start),
               state INTEGER NOT NULL, app TEXT NOT NULL
@@ -75,7 +77,15 @@ public sealed class UsageStore : IDisposable
               PRIMARY KEY(at, app, context)
             ) STRICT, WITHOUT ROWID;
             CREATE TABLE preferences(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL) STRICT;
-            PRAGMA user_version=1;
+            """;
+            cmd.ExecuteNonQuery();
+        }
+
+        cmd.CommandText = """
+            ALTER TABLE flow ADD COLUMN proxy_rx INTEGER NOT NULL DEFAULT 0 CHECK(proxy_rx>=0);
+            ALTER TABLE flow ADD COLUMN proxy_tx INTEGER NOT NULL DEFAULT 0 CHECK(proxy_tx>=0);
+            CREATE TABLE reminders(day INTEGER NOT NULL, kind INTEGER NOT NULL, PRIMARY KEY(day, kind)) STRICT;
+            PRAGMA user_version=2;
             """;
         cmd.ExecuteNonQuery();
         tx.Commit();
@@ -154,12 +164,13 @@ public sealed class UsageStore : IDisposable
             }
 
             using var flow = Command(tx, """
-                INSERT INTO flow VALUES($at,$app,$context,$rx,$tx)
-                ON CONFLICT(at,app,context) DO UPDATE SET rx=rx+excluded.rx, tx=tx+excluded.tx
-                """, "$at", "$app", "$context", "$rx", "$tx");
+                INSERT INTO flow VALUES($at,$app,$context,$rx,$tx,$proxyRx,$proxyTx)
+                ON CONFLICT(at,app,context) DO UPDATE SET rx=rx+excluded.rx, tx=tx+excluded.tx,
+                    proxy_rx=proxy_rx+excluded.proxy_rx, proxy_tx=proxy_tx+excluded.proxy_tx
+                """, "$at", "$app", "$context", "$rx", "$tx", "$proxyRx", "$proxyTx");
             foreach (var row in data.Flows)
             {
-                Execute(flow, row.At, row.App, (int)row.Context, row.Bytes.Received, row.Bytes.Sent);
+                Execute(flow, row.At, row.App, (int)row.Context, row.Bytes.Received, row.Bytes.Sent, row.ViaProxy.Received, row.ViaProxy.Sent);
             }
 
             tx.Commit();
@@ -221,9 +232,9 @@ public sealed class UsageStore : IDisposable
             Query("SELECT at,rx,tx,observed,device,perapp,lost FROM network WHERE at>=$from AND at<$to ORDER BY at",
                 period, r => network.Add(new(r.GetInt64(0), new(r.GetInt64(1), r.GetInt64(2)),
                     new(r.GetInt64(3), r.GetInt64(4), r.GetInt64(5), r.GetInt64(6)))));
-            Query("SELECT at,app,context,rx,tx FROM flow WHERE at>=$from AND at<$to ORDER BY at",
+            Query("SELECT at,app,context,rx,tx,proxy_rx,proxy_tx FROM flow WHERE at>=$from AND at<$to ORDER BY at",
                 period, r => flows.Add(new(r.GetInt64(0), r.GetString(1),
-                    (FlowContext)r.GetInt32(2), new(r.GetInt64(3), r.GetInt64(4)))));
+                    (FlowContext)r.GetInt32(2), new(r.GetInt64(3), r.GetInt64(4)), new(r.GetInt64(5), r.GetInt64(6)))));
         }
 
         return new(activities, network, flows);
@@ -284,7 +295,7 @@ public sealed class UsageStore : IDisposable
         {
             using (var tx = _db.BeginTransaction())
             {
-                using var delete = Command(tx, "DELETE FROM activity; DELETE FROM network; DELETE FROM flow;");
+                using var delete = Command(tx, "DELETE FROM activity; DELETE FROM network; DELETE FROM flow; DELETE FROM reminders;");
                 delete.ExecuteNonQuery();
                 tx.Commit();
             }
@@ -292,6 +303,44 @@ public sealed class UsageStore : IDisposable
             using var checkpoint = _db.CreateCommand();
             checkpoint.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)";
             checkpoint.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>首次越过当天阈值才返回通知。按统计日去重，重启后不再打扰。</summary>
+    public (bool Screen, bool Traffic) CheckReminders(ReportPeriod day, Preferences prefs)
+    {
+        if (day.Days != 1)
+        {
+            throw new ArgumentException("提醒只按单个统计日计算。", nameof(day));
+        }
+
+        lock (_gate)
+        {
+            using var tx = _db.BeginTransaction();
+            using var totals = Command(tx, """
+                SELECT coalesce((SELECT sum(min(end,$to)-max(start,$from)) FROM activity
+                WHERE end>$from AND start<$to AND state IN (1,2,3)),0),
+                coalesce((SELECT sum(rx+tx) FROM network WHERE at>=$from AND at<$to),0)
+                """, "$from", "$to");
+            totals.Parameters[0].Value = day.Start;
+            totals.Parameters[1].Value = day.End;
+            long screen;
+            long traffic;
+            using (var data = totals.ExecuteReader())
+            {
+                data.Read();
+                screen = data.GetInt64(0);
+                traffic = data.GetInt64(1);
+            }
+
+            using var mark = Command(tx, "INSERT OR IGNORE INTO reminders VALUES($day,$kind)", "$day", "$kind");
+            mark.Parameters[0].Value = day.LastDay.DayNumber;
+            mark.Parameters[1].Value = 1;
+            var alertTime = prefs.DailyMinutes > 0 && screen >= prefs.DailyMinutes * 60L && mark.ExecuteNonQuery() == 1;
+            mark.Parameters[1].Value = 2;
+            var alertBytes = prefs.DailyMegabytes > 0 && traffic >= prefs.DailyMegabytes * 1048576L && mark.ExecuteNonQuery() == 1;
+            tx.Commit();
+            return (alertTime, alertBytes);
         }
     }
 

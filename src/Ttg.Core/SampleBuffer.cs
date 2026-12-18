@@ -7,7 +7,7 @@ public sealed class SampleBuffer
 {
     private readonly List<Activity> _activities = [];
     private readonly Dictionary<long, NetworkMinute> _minutes = [];
-    private readonly Dictionary<(long At, string App, FlowContext Context), Traffic> _flows = [];
+    private readonly Dictionary<(long At, string App, FlowContext Context), (Traffic Direct, Traffic Proxy)> _flows = [];
     private readonly Dictionary<long, Observation> _recent = [];
     private Sample? _last;
     private long _networkStart = long.MaxValue;
@@ -60,7 +60,9 @@ public sealed class SampleBuffer
 
         if (seconds == 0)
         {
-            _last = previous;
+            // 定时器落入同一秒时只替换前台状态，不移动网卡基线。
+            _last = previous with { Window = current.Window, PerAppLive = current.PerAppLive };
+            _recent[current.Second] = current.Window;
             AddFlows(events, current.Second, settings, lost);
             return;
         }
@@ -83,6 +85,7 @@ public sealed class SampleBuffer
                 counter.Coverage + new Coverage(1, delta.HasValue ? 1 : 0, perApp ? 1 : 0, 0));
         }
 
+        _recent[current.Second] = current.Window;
         AddFlows(events, current.Second, settings, lost);
         if (!current.PerAppLive)
         {
@@ -95,7 +98,7 @@ public sealed class SampleBuffer
     {
         foreach (var item in events)
         {
-            if (item.At < _networkStart || item.At > now || item.Bytes.Total == 0)
+            if (item.At < _networkStart || item.At > now || item.Bytes.Total == 0 && item.ViaProxy.Total == 0)
             {
                 continue;
             }
@@ -103,7 +106,8 @@ public sealed class SampleBuffer
             var context = _recent.TryGetValue(item.At, out var window)
                 ? window.Classify(item.App) : FlowContext.Unknown;
             var key = (item.At / 60 * 60, settings.Mask(item.App), context);
-            _flows[key] = _flows.GetValueOrDefault(key) + item.Bytes;
+            var prior = _flows.GetValueOrDefault(key);
+            _flows[key] = (prior.Direct + item.Bytes, prior.Proxy + item.ViaProxy);
         }
 
         if (lost > 0)
@@ -133,7 +137,7 @@ public sealed class SampleBuffer
     public Measurements Drain()
     {
         var result = new Measurements(_activities.ToArray(), _minutes.Values.ToArray(), _flows.Select(pair =>
-            new AppTraffic(pair.Key.At, pair.Key.App, pair.Key.Context, pair.Value)).ToArray());
+            new AppTraffic(pair.Key.At, pair.Key.App, pair.Key.Context, pair.Value.Direct, pair.Value.Proxy)).ToArray());
         _activities.Clear();
         _minutes.Clear();
         _flows.Clear();

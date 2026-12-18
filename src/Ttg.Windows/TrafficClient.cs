@@ -104,7 +104,7 @@ public sealed class TrafficClient : IDisposable
                 timeout.CancelAfter(TimeSpan.FromSeconds(6));
                 var frame = await TrafficProtocol.ReadAsync(pipe, timeout.Token).ConfigureAwait(false);
                 var events = frame.Traffic.Select(r => new ProcessTraffic(r.Second,
-                    ProcessNames.Resolve(r.Pid, r.Second), r.Bytes)).ToArray();
+                    ProcessNames.Resolve(r.Pid, r.Second), r.Bytes, r.ViaProxy)).ToArray();
                 lock (_gate)
                 {
                     if (_current != lifetime)

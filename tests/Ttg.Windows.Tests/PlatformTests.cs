@@ -73,6 +73,53 @@ public sealed class PlatformTests
         await Assert.ThrowsAsync<InvalidDataException>(() => TrafficProtocol.ReadAsync(negative, CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData("127.0.0.1:7890", "7890")]
+    [InlineData("http=localhost:80;https=[::1]:7891;socks=localhost:8080", "80,7891,8080")]
+    [InlineData("https=192.0.2.12:7890;http=example.com:80", "")]
+    [InlineData("http://127.0.0.1:99000", "")]
+    [InlineData(" ; =; localhost:0", "")]
+    public void DetectOnlyConfiguredLocalEndpoints(string value, string expected) =>
+        Assert.Equal(expected, string.Join(",", LocalProxy.Parse(value).Order()));
+
+    [Fact]
+    public async Task LocalProxyTracksOnlyTheClientLegAndStaysOutOfNetworkTotals()
+    {
+        var collector = new TrafficAccumulator();
+        collector.UpdatePorts([7890]);
+        collector.Add(240, 11, 10, true, IPAddress.Loopback, 7890);
+        collector.Add(240, 11, 55, false, IPAddress.IPv6Loopback, 7890);
+        collector.Add(240, 11, 999, false, IPAddress.Loopback, 6564);
+        collector.Add(240, 12, 55, true, IPAddress.Loopback, 50221);
+        collector.Add(240, 12, 10, false, IPAddress.Loopback, 50221);
+        collector.Add(240, 12, 22, true, IPAddress.Parse("192.0.2.5"), 443);
+        collector.Add(240, 12, 68, false, IPAddress.Parse("192.0.2.5"), 443);
+        using var stream = new MemoryStream(TrafficProtocol.Encode(collector.Drain(0)));
+        var decoded = await TrafficProtocol.ReadAsync(stream, CancellationToken.None);
+        Assert.Equal(2, decoded.Traffic.Count);
+        Assert.Contains(new PidTraffic(240, 11, default, new(55, 10)), decoded.Traffic);
+        Assert.Contains(new PidTraffic(240, 12, new(68, 22)), decoded.Traffic);
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1", true)]
+    [InlineData("::1", false)]
+    [InlineData("::ffff:127.0.0.1", true)]
+    [InlineData("127.0.0.1", false)]
+    public void LoopbackBothDirectionsUseRemotePortAndIgnoreLocalEphemeralPort(string host, bool sent)
+    {
+        var collector = new TrafficAccumulator();
+        collector.UpdatePorts([7890]);
+        var endpoint = IPAddress.Parse(host);
+        // Windows 内核记录中的 dport 始终是对端，无论数据方向如何。
+        collector.Add(120, 9, 731, sent, endpoint, remotePort: 7890);
+        collector.Add(120, 8, 731, !sent, endpoint, remotePort: 56535);
+        var row = Assert.Single(collector.Drain(0).Traffic);
+        Assert.Equal(9, row.Pid);
+        Assert.Equal(default, row.Bytes);
+        Assert.Equal(sent ? new Traffic(0, 731) : new Traffic(731, 0), row.ViaProxy);
+    }
+
     [Fact]
     public void WorkerRejectsUnexpectedInputsAndClientStartsDisabled()
     {

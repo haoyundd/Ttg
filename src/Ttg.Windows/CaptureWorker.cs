@@ -72,23 +72,32 @@ public static class CaptureWorker
         session.EnableKernelProvider(KernelTraceEventParser.Keywords.NetworkTCPIP);
         var source = session.Source;
         var collector = new TrafficAccumulator();
+        collector.UpdatePorts(LocalProxy.ReadPorts());
         var events = source.Kernel;
         static long At(TraceEvent e) => new DateTimeOffset(e.TimeStamp).ToUnixTimeSeconds();
-        events.TcpIpRecv += e => collector.Add(At(e), e.ProcessID, e.size, false, e.saddr);
-        events.TcpIpRecvIPV6 += e => collector.Add(At(e), e.ProcessID, e.size, false, e.saddr);
-        events.UdpIpRecv += e => collector.Add(At(e), e.ProcessID, e.size, false, e.saddr);
-        events.UdpIpRecvIPV6 += e => collector.Add(At(e), e.ProcessID, e.size, false, e.saddr);
-        events.TcpIpSend += e => collector.Add(At(e), e.ProcessID, e.size, true, e.daddr);
-        events.TcpIpSendIPV6 += e => collector.Add(At(e), e.ProcessID, e.size, true, e.daddr);
-        events.UdpIpSend += e => collector.Add(At(e), e.ProcessID, e.size, true, e.daddr);
-        events.UdpIpSendIPV6 += e => collector.Add(At(e), e.ProcessID, e.size, true, e.daddr);
+        // PerfView 的 kerneltraceeventparser.mof 将收发两端的 daddr/dport 都定义为对端。
+        // 收到数据时改用 sport 会命中本地临时端口，导致客户端只能看到代理上传。
+        events.TcpIpRecv += e => collector.Add(At(e), e.ProcessID, e.size, false, e.daddr, e.dport);
+        events.TcpIpRecvIPV6 += e => collector.Add(At(e), e.ProcessID, e.size, false, e.daddr, e.dport);
+        events.UdpIpRecv += e => collector.Add(At(e), e.ProcessID, e.size, false, e.daddr, e.dport);
+        events.UdpIpRecvIPV6 += e => collector.Add(At(e), e.ProcessID, e.size, false, e.daddr, e.dport);
+        events.TcpIpSend += e => collector.Add(At(e), e.ProcessID, e.size, true, e.daddr, e.dport);
+        events.TcpIpSendIPV6 += e => collector.Add(At(e), e.ProcessID, e.size, true, e.daddr, e.dport);
+        events.UdpIpSend += e => collector.Add(At(e), e.ProcessID, e.size, true, e.daddr, e.dport);
+        events.UdpIpSendIPV6 += e => collector.Add(At(e), e.ProcessID, e.size, true, e.daddr, e.dport);
 
         var reading = Task.Factory.StartNew(source.Process, TaskCreationOptions.LongRunning);
         try
         {
             var priorLoss = 0;
+            var ticks = 0;
             while (!reading.IsCompleted)
             {
+                if (++ticks % 15 == 0)
+                {
+                    collector.UpdatePorts(LocalProxy.ReadPorts());
+                }
+
                 var currentLoss = session.EventsLost;
                 var frame = collector.Drain(Math.Max(0, currentLoss - priorLoss));
                 priorLoss = currentLoss;

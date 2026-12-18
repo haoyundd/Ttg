@@ -11,6 +11,7 @@ public sealed class Totals
     public Traffic Device { get; private set; }
     public Coverage Coverage { get; private set; }
     public Traffic PerApp { get; private set; }
+    public Traffic ViaProxy { get; private set; }
     public Traffic Background { get; private set; }
     public Traffic Away { get; private set; }
     public Traffic Foreground { get; private set; }
@@ -32,7 +33,9 @@ public sealed class Totals
 
     internal void Add(AppTraffic row)
     {
+        // 同一份数据可能在客户端回环和代理出口各出现一次，绝不能相加。
         PerApp += row.Bytes;
+        ViaProxy += row.ViaProxy;
         switch (row.Context)
         {
             case FlowContext.Foreground:
@@ -64,7 +67,7 @@ public sealed class UsageReport
     public IReadOnlyDictionary<string, Totals> Apps => _apps;
     public IReadOnlyList<PeriodTotals> Slots { get; }
     public IReadOnlyList<Activity> Timeline => _timeline;
-    public bool HasAppData => Total.Coverage.PerApp > 0 || Total.PerApp.Total > 0;
+    public bool HasAppData => Total.Coverage.PerApp > 0 || Total.PerApp.Total > 0 || Total.ViaProxy.Total > 0;
 
     public UsageReport(ReportPeriod period, Measurements data, Preferences settings)
     {

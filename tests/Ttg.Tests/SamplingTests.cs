@@ -50,6 +50,23 @@ public sealed class SamplingTests
     }
 
     [Fact]
+    public void SameSecondJitterTracksChangedForegroundWithoutResettingByteTotals()
+    {
+        _buffer.Observe(Point(900, 10, 10, true), [], 0, _settings);
+        var next = Point(900, 12, 13, true) with
+        {
+            MonotonicMs = 900070,
+            Window = new(Presence.Active, "browser")
+        };
+        _buffer.Observe(next, [new(900, "browser", new(1, 2))], 0, _settings);
+        _buffer.Observe(Point(901, 18, 20, true), [], 0, _settings);
+        var result = _buffer.Drain();
+        Assert.Equal(new Traffic(8, 10), Assert.Single(result.Network).Device);
+        Assert.Equal("browser", Assert.Single(result.Activities).Window.App);
+        Assert.Equal(FlowContext.Foreground, Assert.Single(result.Flows).Context);
+    }
+
+    [Fact]
     public void SleepingClockAdjustmentsAndPausesNeverBackfill()
     {
         _buffer.Observe(Point(120), [], 0, _settings);

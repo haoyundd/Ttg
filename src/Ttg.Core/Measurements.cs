@@ -90,8 +90,8 @@ public readonly record struct Coverage(long Observed, long Device, long PerApp, 
 }
 
 public readonly record struct NetworkMinute(long At, Traffic Device, Coverage Coverage);
-public readonly record struct AppTraffic(long At, string App, FlowContext Context, Traffic Bytes);
-public readonly record struct ProcessTraffic(long At, string App, Traffic Bytes);
+public readonly record struct AppTraffic(long At, string App, FlowContext Context, Traffic Bytes, Traffic ViaProxy = default);
+public readonly record struct ProcessTraffic(long At, string App, Traffic Bytes, Traffic ViaProxy = default);
 
 public sealed record Measurements(
     IReadOnlyList<Activity> Activities, IReadOnlyList<NetworkMinute> Network, IReadOnlyList<AppTraffic> Flows)

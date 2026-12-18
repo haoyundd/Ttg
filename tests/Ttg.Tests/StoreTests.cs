@@ -91,6 +91,82 @@ public sealed class StoreTests : IDisposable
         Assert.Equal(_period.Start + 5, backup.LastEnd());
     }
 
+    [Fact]
+    public void RemindersAreIndependentAndSurviveRestart()
+    {
+        var prefs = new Preferences { DailyMinutes = 1, DailyMegabytes = 1 };
+        using (var store = new UsageStore(Database))
+        {
+            Assert.Equal((false, false), store.CheckReminders(_period, prefs));
+            store.Save(new([new(_period.Start, _period.Start + 60, new(Presence.Idle, "player"))],
+                [new(_period.Start, new(999999, 50000), new(60, 60, 5, 0))], []));
+            Assert.Equal((true, false), store.CheckReminders(_period, prefs with { DailyMegabytes = 0 }));
+        }
+
+        using var restarted = new UsageStore(Database);
+        Assert.Equal((false, true), restarted.CheckReminders(_period, prefs));
+        Assert.Equal((false, false), restarted.CheckReminders(_period, prefs));
+    }
+
+    [Fact]
+    public void ProxyTrafficIsStoredWithoutDoubleCountingEitherSource()
+    {
+        var buffer = new SampleBuffer();
+        var now = _period.Start;
+        var snapshot = new Sample(now, 0, new(Presence.Active, "browser"), [new(1, new(1, 1))], true);
+        buffer.Observe(snapshot, [], 0, new());
+        buffer.Observe(snapshot with { Second = now + 1, MonotonicMs = 1000, Adapters = [new(1, new(120, 50))] },
+            [new(now, "browser", default, new(90, 10)), new(now, "proxy", new(100, 20))], 0, new());
+        using var store = new UsageStore(Database);
+        store.Save(buffer.Drain());
+        var report = new UsageReport(_period, store.Read(_period), new());
+        Assert.Equal(new Traffic(90, 10), report.Total.ViaProxy);
+        Assert.Equal(120, report.Total.PerApp.Total);
+        Assert.Equal(168, report.Total.Device.Total);
+        Assert.Equal(100, report.Apps["browser"].ViaProxy.Total);
+        Assert.Equal(0, report.Apps["browser"].PerApp.Total);
+    }
+
+    [Fact]
+    public void VersionOneDataSurvivesUpgradeAndFutureVersionIsRejected()
+    {
+        // 模拟第一版数据库，已有的下载字节必须保留，代理列缺省为零。
+        var options = new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString();
+        using (var db = new SqliteConnection(options))
+        {
+            db.Open();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE flow(at INTEGER, app TEXT, context INTEGER, rx INTEGER, tx INTEGER,
+                    PRIMARY KEY(at,app,context));
+                INSERT INTO flow VALUES(12, 'fixture', 0, 50, 20);
+                PRAGMA user_version=1;
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        using (new UsageStore(Database)) { }
+        using (var db = new SqliteConnection(options))
+        {
+            db.Open();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "SELECT rx,tx,proxy_rx,proxy_tx FROM flow";
+            using (var reader = cmd.ExecuteReader())
+            {
+                Assert.True(reader.Read());
+                Assert.Equal(50, reader.GetInt64(0));
+                Assert.Equal(20, reader.GetInt64(1));
+                Assert.Equal(0, reader.GetInt64(2));
+                Assert.Equal(0, reader.GetInt64(3));
+            }
+
+            cmd.CommandText = "PRAGMA user_version=99";
+            cmd.ExecuteNonQuery();
+        }
+
+        Assert.Throws<InvalidDataException>(() => new UsageStore(Database));
+    }
+
     public void Dispose()
     {
         // 临时目录由当前测试创建，只移除本次 SQLite 测试文件。
