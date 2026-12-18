@@ -5,7 +5,7 @@ import { BarChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
 import { SVGRenderer } from 'echarts/renderers'
 import type { Slot, Channel } from '../models'
-import { bytes, clock, duration, monthDay } from '../format'
+import { bytes, clock, duration, monthDay, hasTime } from '../format'
 import { singleDay } from '../session'
 use([BarChart, GridComponent, TooltipComponent, SVGRenderer])
 const props = defineProps<{ slots: Slot[]; kind: 'time' | 'traffic'; channel?: Channel }>()
@@ -86,10 +86,10 @@ function draw() {
       },
       series: time
         ? [
-            series('活跃', '#72c996', (s) => (s.net.observed || s.screen ? s.active : null)),
-            series('空闲', '#ffba72', (s) => (s.net.observed || s.screen ? s.idle : null)),
+            series('活跃', '#72c996', (s) => (hasTime(s, 'active') ? s.active : null)),
+            series('空闲', '#ffba72', (s) => (hasTime(s, 'idle') ? s.idle : null)),
             series('输入未知', '#cabf9f', (s) =>
-              s.net.observed || s.screen ? Math.max(0, s.screen - s.active - s.idle) : null,
+              hasTime(s, 'screen') ? Math.max(0, s.screen - s.active - s.idle) : null,
             ),
           ]
         : [

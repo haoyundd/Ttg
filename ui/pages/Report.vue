@@ -6,7 +6,7 @@ import TrendChart from '../components/TrendChart.vue'
 import RankList from '../components/RankList.vue'
 import EmptyState from '../components/EmptyState.vue'
 import { dateRange, report, rows, total, data, singleDay, saveFile, busy, range } from '../session'
-import { bytes, dateText, difference, duration, percent, sum } from '../format'
+import { bytes, dateText, difference, duration, percent, sum, hasTime } from '../format'
 const kind = ref<'time' | 'traffic'>('time')
 const categories = computed(() => {
   const groups = new Map<string, number>()
@@ -32,8 +32,8 @@ const comparisons = computed(() => {
   if (!a || !b) return []
   const time = (text: string, k: 'screen' | 'active' | 'idle') => ({
     text,
-    value: duration(a.net.observed || a.screen ? a[k] : null),
-    change: b.net.observed && a.net.observed ? difference(a[k], b[k]) : '—',
+    value: duration(hasTime(a, k) ? a[k] : null),
+    change: hasTime(b, k) && hasTime(a, k) ? difference(a[k], b[k]) : '—',
   })
   return [
     time('屏幕使用', 'screen'),

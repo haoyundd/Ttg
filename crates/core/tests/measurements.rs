@@ -323,3 +323,25 @@ fn filtering_chart_keeps_global_totals() {
     assert_eq!(r.slots[0].values.screen, 0);
     assert!(r.timeline.is_empty());
 }
+
+#[test]
+fn missing_status_is_not_exported_as_measured_zero() {
+    let p = Period::new(date(1), date(1), 0).unwrap();
+    let mut r = Report::new(&p);
+    r.total.net.observed = 60;
+    r.total.unknown = 60;
+    let columns = |report: &Report| {
+        export(report, &prefs())
+            .lines()
+            .nth(1)
+            .unwrap()
+            .split(',')
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(&columns(&r)[6..9], &["", "", ""]);
+    r.total.unknown = 0;
+    assert_eq!(&columns(&r)[6..9], &["0", "0", "0"]);
+    r.total.screen = 60;
+    assert_eq!(&columns(&r)[6..9], &["60", "", ""]);
+}

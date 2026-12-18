@@ -2,7 +2,10 @@ import { test, expect, type Page } from '@playwright/test'
 import type { Settings, Query } from '../ui/models'
 
 // 测试数据只注入 Playwright 页面的 IPC 边界，不参与生产构建，也不访问真实历史。
-async function open(page: Page, mode: 'fresh' | 'history' | 'offline' | 'empty' = 'history') {
+async function open(
+  page: Page,
+  mode: 'fresh' | 'history' | 'offline' | 'empty' | 'unknownDisplay' | 'unknownInput' = 'history',
+) {
   await page.addInitScript((mode) => {
     const empty = mode === 'empty' || mode === 'fresh'
     const start = Date.parse('2026-12-18T00:00:00+08:00') / 1000
@@ -127,7 +130,13 @@ async function open(page: Page, mode: 'fresh' | 'history' | 'offline' | 'empty' 
               report: {
                 first: args.query.first,
                 last: args.query.last,
-                total: empty ? row(0, 0) : row(23520, 8832 * MiB),
+                total: empty
+                  ? row(0, 0)
+                  : mode === 'unknownDisplay'
+                    ? { ...row(0, 8832 * MiB), unknown: 3600 }
+                    : mode === 'unknownInput'
+                      ? { ...row(300, 8832 * MiB), active: 0, idle: 0 }
+                      : row(23520, 8832 * MiB),
                 slots,
                 apps,
                 timeline,
@@ -284,3 +293,69 @@ for (const scale of [1, 1.25, 1.5, 2]) {
     await ctx.close()
   })
 }
+
+test('屏幕状态未知不展示成零时长，网络仍可查看', async ({ page }) => {
+  await open(page, 'unknownDisplay')
+  await expect(page.locator('.metric.screen .digits')).toHaveText('—')
+  await expect(page.locator('.metric.active .digits')).toHaveText('—')
+  await expect(page.getByText(/屏幕状态缺测/)).toBeVisible()
+  await expect(page.locator('.metric.traffic .digits')).toContainText('8.63')
+  await go(page, 4)
+  await expect(page.locator('.comparison strong').first()).toHaveText('—')
+})
+test('只有输入状态未知时保留亮屏时长', async ({ page }) => {
+  await open(page, 'unknownInput')
+  await expect(page.locator('.metric.screen .digits')).toContainText('5分')
+  await expect(page.locator('.metric.active .digits')).toHaveText('—')
+  await expect(page.getByText(/输入状态缺测/)).toBeVisible()
+})
+test('隐藏应用需要明确二次确认，取消不提交规则', async ({ page }) => {
+  await open(page)
+  await go(page, 1)
+  const detail = page.getByRole('dialog')
+  await page.locator('tbody tr').first().click({ button: 'right' })
+  await page.getByText('详情与应用规则').click()
+  await detail.getByRole('checkbox').check()
+  await detail.getByText('保存规则').click()
+  await expect(detail.getByText('确认匿名化')).toBeVisible()
+  await detail.getByRole('button', { name: '取消', exact: true }).click()
+  await page.locator('tbody tr').first().click()
+  await expect(detail.getByRole('checkbox')).not.toBeChecked()
+  await detail.getByRole('checkbox').check()
+  await detail.getByText('保存规则').click()
+  await detail.getByText('确认匿名化').click()
+  await expect(detail).not.toBeVisible()
+  await go(page, 5)
+  await expect(page.getByText(/已隐藏/)).toBeVisible()
+})
+test('自定义时间拒绝倒序和超长范围，接受有效日期', async ({ page }) => {
+  await open(page)
+  await page.getByRole('button', { name: '选择日期' }).click()
+  const start = page.getByLabel('开始日期')
+  const end = page.getByLabel('结束日期')
+  await start.fill('2026-12-17')
+  await end.fill('2026-12-01')
+  await page.getByText('应用日期范围').click()
+  await expect(page.getByRole('status')).toContainText('366')
+  await start.fill('2025-11-01')
+  await page.getByText('应用日期范围').click()
+  await expect(start).toBeVisible()
+  await start.fill('2026-11-27')
+  await page.getByText('应用日期范围').click()
+  await expect(start).not.toBeVisible()
+  await go(page, 4)
+  await expect(page.getByText('自定义报告')).toBeVisible()
+  await expect(page.getByText('2026.11.27 — 2026.12.01')).toBeVisible()
+})
+test('网络与本机代理可分开查看，应用可按上传和实时网速排序', async ({ page }) => {
+  await open(page)
+  await go(page, 2)
+  const order = page.getByLabel('排序方式')
+  await order.selectOption('tx')
+  await expect(page.locator('tbody tr').first()).toContainText('Steam')
+  await order.selectOption('rate')
+  await expect(page.locator('tbody tr').first()).toContainText('Chrome')
+  await page.getByRole('button', { name: '本机代理', exact: true }).click()
+  await expect(page.getByText(/仅统计应用与系统显式本机代理/)).toBeVisible()
+  await expect(page.locator('tbody tr').first()).toContainText('1.44 GiB')
+})

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Clock3, Monitor, ArrowDownUp } from 'lucide-vue-next'
-import { parts, percent, sum } from '../format'
+import { parts, percent, sum, hasTime, duration } from '../format'
 import { report, total, hasDevice, go, range } from '../session'
 const props = defineProps<{ kind: 'screen' | 'active' | 'traffic' }>()
 const net = computed(() => props.kind === 'traffic')
@@ -21,7 +21,7 @@ const value = computed(() => {
     ? hasDevice.value
       ? sum(v.net.bytes)
       : null
-    : v.net.observed || v.screen
+    : hasTime(v, props.kind)
       ? v[props.kind]
       : null
 })
@@ -64,7 +64,13 @@ const bars = computed(() => {
       /></span>
     </span>
     <span class="metric-foot">
-      <template v-if="value === null">暂无有效采样</template>
+      <template v-if="kind === 'screen' && total?.unknown"
+        >屏幕状态缺测 {{ duration(total.unknown) }}</template
+      >
+      <template v-else-if="kind === 'active' && total && total.screen > total.active + total.idle"
+        >输入状态缺测 {{ duration(total.screen - total.active - total.idle) }}</template
+      >
+      <template v-else-if="value === null">暂无有效采样</template>
       <template v-else-if="kind === 'active'"
         >占屏幕时间 {{ percent(value, total?.screen ?? 0) }}%</template
       >

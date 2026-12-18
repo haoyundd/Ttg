@@ -1,4 +1,4 @@
-import type { Bytes, Presence } from './models'
+import type { Bytes, Presence, Totals } from './models'
 export const pad = (v: number) => String(v).padStart(2, '0')
 export const sum = (b: Bytes) => b.rx + b.tx
 export const clock = (stamp: number, seconds = false) => {
@@ -41,6 +41,11 @@ export function parts(n?: number | null) {
 export function bytes(n?: number | null, rate = false) {
   const [value, unit] = parts(n)
   return unit ? value + ' ' + unit + (rate ? '/s' : '') : value
+}
+// 锁屏时的零使用是有效样本。整段的屏幕或输入状态都未知时，不能把它展示成零。
+export function hasTime(v: Totals, kind: 'screen' | 'active' | 'idle') {
+  const screenKnown = v.screen > 0 || v.net.observed > v.unknown
+  return screenKnown && (kind === 'screen' || v.screen === 0 || v.active + v.idle > 0)
 }
 export const states: Record<Presence, string> = {
   active: '活跃',

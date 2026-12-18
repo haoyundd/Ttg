@@ -258,10 +258,12 @@ pub fn export(report: &Report, prefs: &Settings) -> String {
     };
     let n = report.total.net;
     let mut device = row("整机");
-    if n.observed > 0 || report.total.screen > 0 {
+    if n.observed > report.total.unknown || report.total.screen > 0 {
         device[6] = report.total.screen.to_string();
-        device[7] = report.total.active.to_string();
-        device[8] = report.total.idle.to_string();
+        if report.total.screen == 0 || report.total.active + report.total.idle > 0 {
+            device[7] = report.total.active.to_string();
+            device[8] = report.total.idle.to_string();
+        }
     }
     if n.device > 0 {
         device[9] = n.bytes.rx.to_string();
@@ -294,8 +296,10 @@ pub fn export(report: &Report, prefs: &Settings) -> String {
         fields[4] = cell(name);
         fields[5] = cell(category);
         fields[6] = v.screen.to_string();
-        fields[7] = v.active.to_string();
-        fields[8] = v.idle.to_string();
+        if v.screen == 0 || v.active + v.idle > 0 {
+            fields[7] = v.active.to_string();
+            fields[8] = v.idle.to_string();
+        }
         // 服务缺测与已测得的零收发分开。若存在延迟事件，即使整分钟覆盖为零也保留实测值。
         if n.perapp > 0 || b != Channels::default() {
             fields[15] = b.direct.rx.to_string();

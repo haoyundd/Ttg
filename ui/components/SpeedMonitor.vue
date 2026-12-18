@@ -37,7 +37,7 @@ function hover(e: PointerEvent) {
   <div class="monitor inset">
     <div class="monitor-head">
       <Radio :size="16" /> 实时网速 <span class="spacer" /><span class="mono">{{
-        cursor != null && samples[cursor]?.at ? clock(samples[cursor].at, true) : '最近 60 秒'
+        cursor != null && samples[cursor]?.bytes ? clock(samples[cursor].at, true) : '最近 60 秒'
       }}</span>
     </div>
     <div class="readouts">
