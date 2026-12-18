@@ -74,6 +74,8 @@ pub struct Data {
     previous: Option<ttg_core::Totals>,
     budgets: Vec<Budget>,
     icons: HashMap<String, String>,
+    #[serde(rename = "hasWeb")]
+    has_web: bool,
     web: Option<Vec<ttg_storage::WebStat>>,
 }
 
@@ -113,6 +115,7 @@ fn read(engine: MutexGuard<'_, Engine>, query: &Query) -> Result<Data> {
         None
     };
     Ok(Data {
+        has_web: query.web && (!pending.visits.is_empty() || reader.has_web_history()?),
         web,
         report,
         previous,
@@ -352,6 +355,7 @@ mod tests {
         let prefs = state.lock().unwrap().prefs.clone();
         let csv = export(&normal.report, &prefs);
         assert!(normal.web.is_none());
+        assert!(!normal.has_web);
         assert_eq!(normal.report.total.screen, 2);
         assert!(csv.contains("chrome"));
         for text in ["desk.test", "My document", "secret=1"] {
@@ -363,6 +367,7 @@ mod tests {
         let detailed = read(state.lock().unwrap(), &query)?;
         assert_eq!(detailed.web.as_ref().unwrap()[0].screen, 2);
         assert_eq!(detailed.report.total.screen, 2);
+        assert!(detailed.has_web);
         {
             let mut engine = state.lock().unwrap();
             engine.clear_web(Some("desk.test"))?;
@@ -373,6 +378,7 @@ mod tests {
         }
         let cleared = read(state.lock().unwrap(), &query)?;
         assert!(cleared.web.unwrap().is_empty());
+        assert!(!cleared.has_web);
         assert_eq!(cleared.report.total.screen, 3);
         Ok(())
     }

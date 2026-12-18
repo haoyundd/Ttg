@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import type { Settings, Query } from '../ui/models'
+import type { Settings, Query, WebSettings, WebStat } from '../ui/models'
 
 // 测试数据只注入 Playwright 页面的 IPC 边界，不参与生产构建，也不访问真实历史。
 async function open(
@@ -7,6 +7,7 @@ async function open(
   mode:
     | 'fresh'
     | 'history'
+    | 'webHistory'
     | 'offline'
     | 'empty'
     | 'unknownDisplay'
@@ -39,7 +40,7 @@ async function open(
       },
     ])
     const config = {
-      version: '0.2.0',
+      version: '0.3.0',
       canImport: mode === 'fresh',
       autostart: mode !== 'restricted',
       startupUnavailable: mode === 'restricted',
@@ -54,6 +55,7 @@ async function open(
         dailyMib: 10240,
         monthlyMib: 0,
         network: true,
+        web: { mode: mode === 'webHistory' ? 'pages' : 'off', domains: [], onlyListed: false },
         rules: Object.fromEntries(entries),
       } as Settings,
     }
@@ -112,12 +114,43 @@ async function open(
           start: start + 31000 + i * 150,
           end: start + 31150 + i * 150,
         }))
+    // 可复核的虚构数据只存在于浏览器测试上下文，两个浏览器共享一个页面。
+    let records: WebStat[] =
+      mode === 'webHistory'
+        ? [
+            ['learn.example.com', '线性代数 · 特征向量与特征值', '1', 'chrome', 2015, 1420, 3, 69001],
+            ['learn.example.com', '线性代数 · 特征向量与特征值', '1', 'msedge', 185, 80, 1, 69305],
+            ['learn.example.com', '概率论 · 条件概率', '2', 'chrome', 1130, 794, 2, 67105],
+            ['learn.example.com', '', '', 'chrome', 225, 120, 1, 64555],
+            ['video.example.com', '周末旅行 · 走进山间', '3', 'chrome', 2390, 748, 7, 63105],
+            ['docs.example.org', '毕业论文写作课 · 访谈提纲', '4', 'chrome', 1450, 1345, 4, 59633],
+            ['news.example.com', '本周阅读选编', '5', 'msedge', 763, 623, 6, 48874],
+            ['mail.example.org', '收件箱', '6', 'chrome', 324, 253, 5, 42667],
+            ['example.net', '', '7', 'chrome', 142, 0, 1, 41700],
+          ].map(([host, title, id, browser, screen, active, segments, at]) => ({
+            host: String(host),
+            title: String(title),
+            pageId: String(id).repeat(32),
+            browser: browser as WebStat['browser'],
+            screen: Number(screen),
+            active: Number(active),
+            idle: Number(screen) - Number(active),
+            segments: Number(segments),
+            lastSeen: start + Number(at),
+          }))
+        : []
     Object.defineProperty(window, '__TAURI_INTERNALS__', {
       value: {
         metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
         async invoke(
           command: string,
-          args: { query: Query; prefs: Settings; autostart: boolean | null },
+          args: {
+            query: Query
+            prefs: Settings
+            autostart: boolean | null
+            web: WebSettings
+            host: string | null
+          },
         ) {
           if (command === 'config') return JSON.parse(JSON.stringify(config))
           if (command === 'live')
@@ -127,6 +160,15 @@ async function open(
               started: config.prefs.started,
               recording: config.prefs.started && !config.prefs.paused,
               display: 'active',
+              webStatus:
+                config.prefs.web.mode === 'off'
+                  ? 'off'
+                  : config.prefs.paused
+                    ? 'paused'
+                    : records.length
+                      ? 'observed'
+                      : 'waiting',
+              lastWeb: records.length ? start + 69305 : null,
               proxy: true,
               network: config.prefs.paused ? 'paused' : mode === 'offline' ? 'offline' : 'live',
               networkError:
@@ -139,6 +181,15 @@ async function open(
             }
           if (command === 'report')
             return {
+              hasWeb: args.query.web && records.length > 0,
+              web: args.query.web
+                ? records.filter(
+                    (r) =>
+                      args.query.first <= '2026-12-18' &&
+                      args.query.last >= '2026-12-18' &&
+                      !config.prefs.rules[r.browser]?.hidden,
+                  )
+                : null,
               report: {
                 first: args.query.first,
                 last: args.query.last,
@@ -168,6 +219,16 @@ async function open(
                     },
                   ],
             }
+          if (command === 'configure_web') {
+            if (!config.prefs.started) throw new Error('请先完成首次设置')
+            if (args.web.domains.some((v) => v.includes('/'))) throw new Error('请输入有效域名')
+            config.prefs.web = JSON.parse(JSON.stringify(args.web))
+            return
+          }
+          if (command === 'clear_web') {
+            records = records.filter((r) => args.host && r.host !== args.host)
+            return true
+          }
           if (command === 'configure') {
             if (mode === 'restricted' && args.autostart !== null) throw new Error('不应修改启动项')
             config.prefs = JSON.parse(JSON.stringify(args.prefs))
@@ -194,13 +255,13 @@ async function open(
   await expect(page.locator('.metric').first()).toBeVisible()
   await expect(page.locator('.chart svg').first()).toBeVisible()
 }
-const pages = ['概览', '应用', '流量', '时间轴', '报告', '设置']
-const titles = ['使用概览', '应用统计', '网络流量', '时间轴', '使用报告', '设置']
+const pages = ['概览', '应用', '流量', '时间轴', '报告', '设置', '网站']
+const titles = ['使用概览', '应用统计', '网络流量', '时间轴', '使用报告', '设置', '网站统计']
 async function go(page: Page, i: number) {
   await page.locator('nav').getByRole('button', { name: pages[i], exact: true }).click()
   await expect(page.locator('h1')).toHaveText(titles[i])
 }
-test('六页可用，宽度不溢出', async ({ page }) => {
+test('七页可用，宽度不溢出', async ({ page }) => {
   const failures: string[] = []
   page.on('pageerror', (e) => failures.push(e.message))
   await open(page)
@@ -396,4 +457,160 @@ test('从设置关闭自启后暂停记录，重新查看仍为关闭', async ({
   await go(page, 5)
   await expect(page.getByRole('checkbox').first()).not.toBeChecked()
   await expect(page.getByRole('button', { name: '清空', exact: true })).toBeEnabled()
+})
+
+test('网站默认关闭，首次预览无法授权，取消不会启动记录', async ({ page }) => {
+  await open(page, 'fresh')
+  await page.getByText('先看看').click()
+  await go(page, 6)
+  await expect(page.getByRole('button', { name: '网站设置' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '设置域名统计' })).toBeDisabled()
+  await page.getByRole('button', { name: '首次设置' }).click()
+  await page.getByRole('button', { name: '开始记录' }).click()
+  await expect(page.locator('.web-status')).toContainText('已关闭')
+  await expect(page.getByRole('button', { name: '清除全部网站记录' })).toHaveCount(0)
+  await expect(page.locator('.toast')).toHaveCount(0)
+  await page.screenshot({ path: 'artifacts/preview/web-off.png' })
+  await page.getByRole('button', { name: '设置网页明细' }).click()
+  const dialog = page.getByRole('dialog', { name: '网站统计设置' })
+  await expect(dialog).toContainText('搜索词')
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await expect(page.locator('.web-status')).toContainText('已关闭')
+})
+
+test('网站名单为空不能启用仅记录，非法网址会保留输入便于更正', async ({ page }) => {
+  await open(page)
+  await page.keyboard.press('Control+7')
+  await expect(page.locator('h1')).toHaveText('网站统计')
+  await page.getByRole('button', { name: '设置域名统计' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '仅记录这些网站' }).click()
+  const save = dialog.getByRole('button', { name: '保存网站设置' })
+  await expect(save).toBeDisabled()
+  const domains = dialog.getByLabel('网站域名名单')
+  await domains.fill('https://example.com/test')
+  await save.click()
+  await expect(dialog).toContainText('有效域名')
+  await expect(domains).toHaveValue('https://example.com/test')
+  await domains.fill('EXAMPLE.COM,example.com\nexample.org')
+  await save.click()
+  await expect(dialog).not.toBeVisible()
+  await expect(page.locator('.web-status')).toContainText('仅记录 2 个域名')
+  await expect(page.locator('.web-empty')).toContainText('还没有网站记录')
+  await expect(page.locator('.web-summary')).toHaveCount(0)
+  await page.keyboard.press('Control+6')
+  await expect(page.locator('h1')).toHaveText('设置')
+  await page.getByRole('button', { name: '网站设置' }).click()
+  await expect(domains).toHaveValue('example.com\nexample.org')
+  await dialog.getByRole('button', { name: /记录具体网页/ }).click()
+  await expect(page.locator('.toast')).toHaveCount(0)
+  await page.screenshot({ path: 'artifacts/preview/web-settings.png' })
+  await save.click()
+  await expect(dialog).not.toBeVisible()
+  await page.getByRole('button', { name: '保存设置' }).click()
+  await go(page, 6)
+  await expect(page.locator('.web-status')).toContainText('记录具体网页')
+})
+
+test('网站和网页按真实标识分组，跨浏览器合并同一页并可独立筛选', async ({ page }) => {
+  await open(page, 'webHistory')
+  await go(page, 6)
+  const items = page.getByRole('listitem')
+  await expect(items).toHaveCount(6)
+  await expect(items.first()).toContainText('learn.example.com')
+  await expect(items.first()).toContainText('00:59:15')
+  await page.screenshot({ path: 'artifacts/preview/web.png' })
+  await items.first().getByRole('button').click()
+  await expect(items).toHaveCount(3)
+  await expect(items.first()).toContainText('特征向量')
+  await expect(items.first()).toContainText('00:36:40')
+  await expect(items.last()).toContainText('仅记录域名的时段')
+  await expect(items.first()).not.toContainText('#111111')
+  await page.mouse.move(5, 5)
+  await page.screenshot({ path: 'artifacts/preview/web-pages.png' })
+  await page.getByLabel('浏览器筛选').selectOption('msedge')
+  await expect(items).toHaveCount(1)
+  await expect(items.first()).toContainText('00:03:05')
+  await page.getByRole('button', { name: '全部网站', exact: true }).click()
+  await expect(items).toHaveCount(2)
+  await page.getByLabel('浏览器筛选').selectOption('')
+  await page.getByRole('button', { name: '按网页' }).click()
+  await expect(items).toHaveCount(8)
+  await page.getByLabel('搜索域名或标题').fill('论文')
+  await expect(items).toHaveCount(1)
+  await expect(items.first()).toContainText('访谈提纲')
+  await page.getByLabel('搜索域名或标题').fill('')
+  await page.getByLabel('网站排序').selectOption('segments')
+  await expect(items.first()).toContainText('周末旅行')
+  await page.getByRole('button', { name: '前一天' }).click()
+  await expect(page.locator('.web-empty')).toContainText('还没有网站记录')
+  await page.getByRole('button', { name: '后一天' }).click()
+  await expect(items).toHaveCount(8)
+})
+
+test('停用后保留历史，清除指定域名和全部网站互不混淆', async ({ page }) => {
+  await open(page, 'webHistory')
+  await go(page, 6)
+  await page.getByRole('button', { name: '暂停记录' }).click()
+  await expect(page.locator('.web-status')).toContainText('已随主记录暂停')
+  await page.getByRole('button', { name: '继续记录' }).click()
+  await page.getByRole('button', { name: '网站设置' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: /已关闭/ }).click()
+  await dialog.getByRole('button', { name: '保存网站设置' }).click()
+  await expect(page.locator('.web-status')).toContainText('已关闭')
+  const items = page.getByRole('listitem')
+  await expect(items).toHaveCount(6)
+  await items.first().getByRole('button').click()
+  await page.getByRole('button', { name: '清除此网站记录' }).click()
+  await expect(items).toHaveCount(5)
+  await expect(page.locator('.web-list')).not.toContainText('learn.example.com')
+  await page.getByRole('button', { name: '清除全部网站记录' }).click()
+  await expect(items).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '设置网页明细' })).toBeVisible()
+  await go(page, 1)
+  await expect(page.locator('tbody tr').first()).toBeVisible()
+})
+
+test('从浏览器详情查看网站自动筛选，并提示隐藏清理的后果', async ({ page }) => {
+  await open(page, 'webHistory')
+  await go(page, 1)
+  await page.locator('tbody tr').first().click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '网站统计' }).click()
+  await expect(page.getByLabel('浏览器筛选')).toHaveValue('chrome')
+  await expect(page.getByRole('listitem')).toHaveCount(5)
+  await go(page, 1)
+  await page.locator('tbody tr').first().click()
+  await dialog.getByRole('checkbox').check()
+  await dialog.getByText('保存规则').click()
+  await expect(dialog).toContainText('网站记录也会被永久清除')
+})
+
+test('最小窗口与放大布局下的网站记录和授权控件可达', async ({ page }) => {
+  await open(page, 'webHistory')
+  await go(page, 6)
+  await page.getByRole('button', { name: '按网页' }).click()
+  for (const [width, height] of [
+    [1280, 820],
+    [1000, 675],
+    [800, 500],
+    [660, 420],
+  ]) {
+    await page.setViewportSize({ width, height })
+    for (const selector of ['nav', 'main', '.web-list', '.web-summary']) {
+      expect(
+        await page.locator(selector).evaluate((e) => e.scrollWidth - e.clientWidth),
+        selector,
+      ).toBeLessThanOrEqual(1)
+    }
+    expect(
+      await page.locator('nav').evaluate((e) => e.scrollHeight - e.clientHeight),
+    ).toBeLessThanOrEqual(1)
+    if (width === 660) await page.screenshot({ path: 'artifacts/preview/web-small.png' })
+    await page.getByRole('button', { name: '网站设置' }).click()
+    const dialog = page.getByRole('dialog')
+    expect(await dialog.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1)
+    await dialog.getByRole('button', { name: '取消' }).click()
+  }
 })

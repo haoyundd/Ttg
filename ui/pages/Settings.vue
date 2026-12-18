@@ -3,6 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { Settings2, ShieldCheck, Bell, Database, Save, Trash2, Download, Eye } from 'lucide-vue-next'
 import PanelBox from '../components/PanelBox.vue'
+import WebOptions from '../components/WebOptions.vue'
+import { webModes } from '../web'
 import {
   cfg,
   welcome,
@@ -19,6 +21,7 @@ import {
 } from '../session'
 import { pad } from '../format'
 import type { Settings } from '../models'
+const editWeb = ref(false)
 const draft = ref<Settings>(structuredClone(prefs.value!))
 const start = ref(cfg.value!.autostart)
 const hidden = computed(() => Object.keys(prefs.value?.rules ?? {}))
@@ -29,7 +32,13 @@ watch(prefs, (current) => {
     return
   }
   // 后台暂停、备份和单条应用规则的修改不应覆盖尚未提交的偏好。
-  draft.value = { ...draft.value, rules: current.rules, started: current.started, paused: current.paused }
+  draft.value = {
+    ...draft.value,
+    rules: current.rules,
+    web: current.web,
+    started: current.started,
+    paused: current.paused,
+  }
 })
 async function submit() {
   const changed = !cfg.value?.startupUnavailable && start.value !== cfg.value?.autostart
@@ -112,7 +121,14 @@ function clear() {
           <p class="note">{{ live.networkError || '服务未连接。可重新运行安装包安装网络组件。' }}</p>
           <button type="button" class="small" @click="retry">重试</button>
         </div>
-        <p class="note">仅记录应用短名、时间和流量，不记录窗口标题、网址、键盘内容和网络正文。</p>
+        <div class="control">
+          <span
+            >网站统计 · {{ webModes[draft.web.mode]
+            }}<small>仅支持 Chrome 和 Edge 普通窗口，单独保存授权。</small></span
+          >
+          <button type="button" class="small" :disabled="busy" @click="editWeb = true">网站设置</button>
+        </div>
+        <p class="note">不记录键盘内容和网络正文。网站统计默认关闭。</p>
         <h3>应用规则 · {{ hidden.length }}</h3>
         <div v-if="hidden.length" class="rules">
           <button v-for="key in hidden" :key="key" class="small" type="button" @click="showApp(key)">
@@ -124,7 +140,7 @@ function clear() {
       </PanelBox>
       <PanelBox title="本地数据" caption="STORAGE" :icon="Database">
         <div class="control">
-          <span>备份统计数据库<small>创建独立、包含当前设置的 SQLite 副本</small></span
+          <span>备份统计数据库<small>包含当前设置和已有网站记录，请妥善保管</small></span
           ><button type="button" class="small" :disabled="busy" @click="saveFile(true)">
             <Download />备份
           </button>
@@ -144,4 +160,5 @@ function clear() {
       <button type="submit" class="primary" :disabled="busy"><Save />保存设置</button>
     </div>
   </form>
+  <WebOptions v-if="editWeb" @close="editWeb = false" />
 </template>

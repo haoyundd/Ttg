@@ -8,6 +8,7 @@ import TrendChart from '../components/TrendChart.vue'
 import { bytes, duration, sum } from '../format'
 import {
   detail,
+  go,
   busy,
   saveRule,
   prefs,
@@ -28,7 +29,9 @@ const mode = ref<'time' | 'direct' | 'proxy'>('time')
 const active = computed(() => (mode.value === 'time' ? 'direct' : mode.value))
 watchEffect(() => {
   if (!v.value) return
-  void invoke<Data>('report', { query: { ...query.value, app: key, timeline: false, compare: false } })
+  void invoke<Data>('report', {
+    query: { ...query.value, app: key, web: false, timeline: false, compare: false },
+  })
     .then((data) => (slots.value = data.report.slots))
     .catch((e) => (error.value = String(e)))
 })
@@ -60,6 +63,9 @@ async function submit() {
           ><button :class="{ selected: mode === 'direct' }" @click="mode = 'direct'">网络收发</button
           ><button :class="{ selected: mode === 'proxy' }" @click="mode = 'proxy'">本机代理</button>
         </div>
+        <button v-if="key === 'chrome' || key === 'msedge'" class="small" @click="go('web', key)">
+          网站统计
+        </button>
         <span class="spacer" />
         <span v-if="mode === 'time'">前台 {{ duration(v.screen) }} · 活跃 {{ duration(v.active) }}</span>
         <span v-else class="row"
@@ -130,7 +136,11 @@ async function submit() {
           >隐藏此应用<small>历史记录会并入匿名分组，已有记录无法还原。隐藏期间停用单独提醒。</small></span
         ><input v-model="rule.hidden" type="checkbox"
       /></label>
-      <div v-if="hide" class="warning">确认将历史归为匿名？可先取消并在设置中备份数据库。</div>
+      <div v-if="hide" class="warning">
+        确认将历史归为匿名？<span v-if="key === 'chrome' || key === 'msedge'"
+          >此浏览器已有的网站记录也会被永久清除。</span
+        >可先取消并在设置中备份数据库。
+      </div>
       <div class="dialog-actions row">
         <small>0 表示不提醒</small><span class="spacer" /><button type="button" @click="detail = ''">
           取消</button

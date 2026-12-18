@@ -1,4 +1,4 @@
-export type Page = 'overview' | 'apps' | 'network' | 'timeline' | 'report' | 'settings'
+export type Page = 'overview' | 'apps' | 'network' | 'timeline' | 'report' | 'settings' | 'web'
 export type Presence = 'active' | 'idle' | 'off' | 'inputUnknown' | 'displayUnknown'
 export type Channel = 'direct' | 'proxy'
 export interface Rule {
@@ -9,7 +9,26 @@ export interface Rule {
   dailyMib: number
   monthlyMib: number
 }
+export type WebMode = 'off' | 'sites' | 'pages'
+export type Browser = 'chrome' | 'msedge'
+export interface WebSettings {
+  mode: WebMode
+  onlyListed: boolean
+  domains: string[]
+}
+export interface WebStat {
+  host: string
+  pageId: string
+  title: string
+  browser: Browser
+  screen: number
+  active: number
+  idle: number
+  segments: number
+  lastSeen: number
+}
 export interface Settings {
+  web: WebSettings
   started: boolean
   paused: boolean
   closeToTray: boolean
@@ -79,12 +98,16 @@ export interface Budget {
   available: boolean
 }
 export interface Data {
+  hasWeb: boolean
+  web: WebStat[] | null
   report: Usage
   previous: Totals | null
   budgets: Budget[]
   icons: Record<string, string>
 }
 export interface Live {
+  webStatus: 'off' | 'paused' | 'waiting' | 'observed' | 'skipped' | 'unavailable'
+  lastWeb: number | null
   recording: boolean
   started: boolean
   network: 'disabled' | 'paused' | 'offline' | 'connecting' | 'live'
@@ -99,6 +122,7 @@ export interface Live {
   lastAlert: string | null
 }
 export interface Query {
+  web: boolean
   first: string
   last: string
   timeline: boolean

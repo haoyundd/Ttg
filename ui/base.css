@@ -717,7 +717,7 @@ footer .alert-text {
     padding: 5px 10px;
   }
 }
-@media (max-height: 555px) {
+@media (max-height: 635px) {
   nav {
     gap: 6px;
     padding-block: 6px;
@@ -729,5 +729,21 @@ footer .alert-text {
   }
   nav .palette {
     display: none;
+  }
+}
+
+/* 七个导航按钮在短屏上仍应完整可达。 */
+@media (max-height: 455px) {
+  nav {
+    gap: 4px;
+    padding-block: 5px;
+  }
+  nav button {
+    height: 41px;
+    gap: 0;
+  }
+  nav button svg.lucide[width='21'] {
+    width: 17px;
+    height: 17px;
   }
 }

@@ -2,6 +2,7 @@
 import { computed, onMounted, onBeforeUnmount } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import {
+  Globe,
   LayoutDashboard,
   PanelsTopLeft,
   ArrowDownUp,
@@ -47,6 +48,7 @@ import Network from './pages/Network.vue'
 import Timeline from './pages/Timeline.vue'
 import Report from './pages/Report.vue'
 import Settings from './pages/Settings.vue'
+import Web from './pages/Web.vue'
 import AppDetail from './pages/AppDetail.vue'
 import Welcome from './pages/Welcome.vue'
 
@@ -59,11 +61,22 @@ const pages = {
     view: Overview,
   },
   apps: { label: '应用', title: '应用统计', caption: 'APPLICATIONS', icon: PanelsTopLeft, view: Apps },
+  web: { label: '网站', title: '网站统计', caption: 'WEB ACTIVITY', icon: Globe, view: Web },
   network: { label: '流量', title: '网络流量', caption: 'NETWORK', icon: ArrowDownUp, view: Network },
   timeline: { label: '时间轴', title: '时间轴', caption: 'TIMELINE', icon: Clock3, view: Timeline },
   report: { label: '报告', title: '使用报告', caption: 'REPORTS', icon: ChartColumnBig, view: Report },
   settings: { label: '设置', title: '设置', caption: 'PREFERENCES', icon: Settings2, view: Settings },
 }
+// 保留旧版 Ctrl+1 至 Ctrl+6 的顺序，避免用户按习惯操作时打开网站历史。
+const shortcuts: (keyof typeof pages)[] = [
+  'overview',
+  'apps',
+  'network',
+  'timeline',
+  'report',
+  'settings',
+  'web',
+]
 const current = computed(() => pages[page.value])
 const native = getCurrentWindow
 function keyboard(e: KeyboardEvent) {
@@ -72,9 +85,9 @@ function keyboard(e: KeyboardEvent) {
     e.preventDefault()
     void focusSearch()
   }
-  if (e.ctrlKey && /^[1-6]$/.test(e.key)) {
+  if (e.ctrlKey && /^[1-7]$/.test(e.key)) {
     e.preventDefault()
-    go((Object.keys(pages) as (keyof typeof pages)[])[Number(e.key) - 1])
+    go(shortcuts[Number(e.key) - 1])
   }
   if (e.key === 'F5') {
     e.preventDefault()
@@ -95,7 +108,7 @@ onBeforeUnmount(() => {
     <header class="titlebar" data-tauri-drag-region>
       <div class="brand" data-tauri-drag-region>
         <img src="/ttg.svg" alt="" width="28" height="28" /><b>TTG</b> 使用统计
-        <span class="version">v{{ cfg?.version ?? '0.2.0' }}</span>
+        <span class="version">v{{ cfg?.version ?? '0.3.0' }}</span>
       </div>
       <span class="spacer" data-tauri-drag-region />
       <button class="quick-search" title="搜索应用 (Ctrl + K)" @click="focusSearch">
@@ -119,11 +132,11 @@ onBeforeUnmount(() => {
     <nav aria-label="主导航">
       <div class="palette" aria-hidden="true"><i /><i /><i /></div>
       <button
-        v-for="(item, id, i) in pages"
+        v-for="(item, id) in pages"
         :key="id"
         :class="{ selected: page === id }"
         :aria-current="page === id ? 'page' : undefined"
-        :title="item.title + '  Ctrl+' + (i + 1)"
+        :title="item.title + '  Ctrl+' + (shortcuts.indexOf(id) + 1)"
         @click="go(id)"
       >
         <component :is="item.icon" :size="21" /><span>{{ item.label }}</span>

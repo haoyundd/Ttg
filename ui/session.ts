@@ -1,11 +1,12 @@
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import type { Config, Data, Live, Page, Query, Row, Rule, Settings } from './models'
+import type { Browser, Config, Data, Live, Page, Query, Row, Rule, Settings } from './models'
 import { shift } from './format'
 
 // 首次预览只切换前端界面。保留用户勾选，确认开始前不写设置、不创建自启动项。
 export const welcome = ref({ preview: false, autostart: true, network: true, imported: false })
 export const page = ref<Page>('overview')
+export const webBrowser = ref<Browser | ''>('')
 export const range = ref<'today' | 'yesterday' | 'week' | 'month' | 'custom'>('today')
 export const custom = ref({ first: '', last: '' })
 export const cfg = shallowRef<Config>()
@@ -62,6 +63,7 @@ export const includesToday = computed(
 )
 export const query = computed<Query>(() => ({
   ...dateRange.value,
+  web: page.value === 'web',
   timeline: page.value === 'timeline',
   compare: page.value === 'report',
   app: null,
@@ -96,7 +98,10 @@ export function notify(text: string) {
     toast.value = ''
   }, 3200)
 }
-export const go = (id: Page) => {
+export const go = (id: Page, browser: Browser | '' = '') => {
+  // 离开网站页立即释放标题数据，避免等待下个报表响应时仍保留明细。
+  if (id !== 'web' && data.value?.web) data.value = { ...data.value, web: null, hasWeb: false }
+  webBrowser.value = browser
   page.value = id
   detail.value = ''
   void nextTick(() => document.querySelector('main')?.scrollTo(0, 0))
@@ -209,7 +214,9 @@ export function retry() {
 export function saveFile(backup = false) {
   return action(
     () =>
-      invoke('save_file', { query: backup ? null : { ...query.value, timeline: false, compare: false } }),
+      invoke('save_file', {
+        query: backup ? null : { ...query.value, web: false, timeline: false, compare: false },
+      }),
     backup ? '数据库已备份' : 'CSV 已导出',
   )
 }

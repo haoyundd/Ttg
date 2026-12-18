@@ -29,7 +29,7 @@ function preview() {
         <p>在本机记录屏幕时间、前台应用和网络用量。</p>
       </div>
     </div>
-    <div class="privacy-line row"><ShieldCheck />不会记录窗口标题、网址、键盘内容和网络正文。</div>
+    <div class="privacy-line row"><ShieldCheck />网站统计默认关闭。不会记录键盘内容和网络正文。</div>
     <label class="control"
       ><span
         >登录 Windows 后自动启动<small>{{

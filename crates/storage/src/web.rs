@@ -105,6 +105,15 @@ impl Store {
         Ok(items.into_values().collect())
     }
 
+    /// 当前日期没有记录时也允许清除其他日期的历史。尚无记录则隐藏清除操作。
+    pub fn has_web_history(&self) -> Result<bool> {
+        Ok(self
+            .db
+            .query_row("SELECT EXISTS(SELECT 1 FROM web_visit)", [], |row| {
+                row.get(0)
+            })?)
+    }
+
     /// 精确清除单一域名或所有网站。应用时间、流量、站点过滤偏好和备份不受影响。
     pub fn clear_web(&mut self, host: Option<&str>) -> Result<()> {
         if let Some(host) = host {

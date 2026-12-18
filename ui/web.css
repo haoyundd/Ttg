@@ -1,0 +1,423 @@
+/* 网站工作台使用原有纸张面板和分段仪表。所有图形均来自本机。 */
+.web-status {
+  padding: 10px 14px;
+  font-size: 13px;
+}
+.web-status .lamp {
+  margin-inline: 3px 4px;
+  flex: none;
+}
+.web-readout {
+  color: var(--muted);
+  padding-left: 12px;
+  margin-left: 4px;
+  border-left: 1px solid var(--shadow);
+}
+.web-policy {
+  font-size: 12px;
+  color: var(--muted);
+  margin-right: 4px;
+}
+.web-intro {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(16px, 3.5vw, 54px);
+  padding: clamp(18px, 3.5vh, 40px) 30px;
+  background-image:
+    linear-gradient(#8f7f4d0d 1px, transparent 1px),
+    linear-gradient(90deg, #8f7f4d0d 1px, transparent 1px);
+  background-size: 13px 13px;
+}
+.web-emblem {
+  width: clamp(140px, 17vw, 228px);
+  height: auto;
+  flex: none;
+}
+.web-intro > div {
+  max-width: 460px;
+}
+.web-intro h2 {
+  font-size: clamp(18px, 1.75vw, 25px);
+  margin: 6px 0 10px;
+}
+.web-intro p,
+.web-start p {
+  line-height: 1.8;
+  color: #5d523f;
+}
+.web-start {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--gap);
+}
+.web-start article {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: clamp(16px, 1.6vw, 26px);
+  border: 1px solid #afa287;
+  background: var(--paper);
+  box-shadow:
+    inset 1px 1px white,
+    0 1px var(--hi);
+}
+.web-start article h2 {
+  font-size: 16px;
+}
+.web-start p {
+  font-size: 13px;
+  flex: 1;
+}
+.web-start .badge {
+  margin-left: 6px;
+}
+.web-onboard .note {
+  margin: 3px 4px;
+}
+.web-actions {
+  margin: 0 4px 4px;
+}
+button.web-delete {
+  color: #8a4930;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 3px 4px;
+}
+.web-results h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-summary {
+  background-color: #403d35;
+  color: #fff8e6;
+  background-image:
+    linear-gradient(#f7f0d612 1px, transparent 1px),
+    linear-gradient(90deg, #f7f0d612 1px, transparent 1px);
+  background-size: 24px 24px;
+  border: 1px solid #8e8269;
+  box-shadow:
+    inset 2px 2px #2c2a24,
+    1px 1px var(--hi);
+  display: grid;
+  grid-template-columns: minmax(145px, 1fr) minmax(260px, 2.6fr) minmax(84px, 0.65fr) minmax(
+      108px,
+      0.85fr
+    );
+  align-items: center;
+  padding: 19px 0;
+  font-size: 12px;
+}
+.web-summary > div {
+  padding-inline: clamp(12px, 2vw, 32px);
+}
+.web-summary > div + div {
+  border-left: 1px solid #797462;
+}
+.web-summary strong {
+  display: block;
+  margin-top: 5px;
+  font: 600 24px/1.15 var(--mono);
+  color: #f7f2db;
+}
+.web-total strong {
+  color: #a4edb1;
+}
+.web-count {
+  text-align: center;
+}
+.web-split .row {
+  justify-content: space-between;
+  white-space: nowrap;
+}
+.web-split b {
+  font: 600 16px/1.4 var(--mono);
+  margin-left: 4px;
+  color: #a4edb1;
+}
+.web-split .row span + span b {
+  color: var(--orange);
+}
+.web-meter {
+  display: flex;
+  height: 12px;
+  margin-top: 9px;
+  position: relative;
+  background: #696556;
+  border: 1px solid #24221f;
+}
+.web-meter i {
+  background: var(--mint);
+}
+.web-meter i + i {
+  background: var(--orange);
+}
+.web-meter i:last-child {
+  background: #a29b89;
+}
+.web-meter::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 6px, #403d35 6px 8px);
+}
+.web-rank-head {
+  margin: 6px 2px -1px;
+}
+.web-rank-head h3 {
+  font-size: 14px;
+}
+.web-list {
+  padding: 2px;
+}
+.web-entry {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.8fr) minmax(110px, 1.1fr) 94px 86px 49px 107px;
+  gap: clamp(8px, 1.3vw, 24px);
+  align-items: center;
+  text-align: right;
+  font: 13px/1.4 var(--mono);
+  padding: 11px clamp(10px, 1.2vw, 21px);
+  border-bottom: 1px solid #d9cfb8;
+}
+.web-entry:last-child {
+  border-bottom: 0;
+}
+.web-entry:not(.web-columns):hover {
+  background: #eff5e3;
+}
+.web-entry > :first-child {
+  text-align: left;
+}
+.web-columns {
+  font:
+    12px/1.3 'Microsoft YaHei UI',
+    sans-serif;
+  color: #625744;
+  padding-block: 9px;
+  background: #f7f0de;
+  border-bottom-color: #b8a98a;
+}
+.web-name {
+  font:
+    14px/1.4 'Microsoft YaHei UI',
+    sans-serif;
+  gap: 12px;
+}
+.web-index {
+  font: 12px/1.4 var(--mono);
+  color: #857860;
+  min-width: 25px;
+  text-align: center;
+  background: #ebe4cd;
+  border: 1px solid #cabb9c;
+  padding: 2px 4px;
+}
+.web-entry:nth-child(2) .web-index {
+  color: #215434;
+  background: #b6e3b9;
+  border-color: #85a176;
+}
+.web-domain,
+.web-page-name {
+  flex: 1;
+  text-align: left;
+}
+button.web-domain {
+  flex-direction: column;
+  align-items: flex-start;
+  color: #175b36;
+  gap: 2px;
+  font-size: 14px;
+}
+.web-domain .row {
+  max-width: 100%;
+  gap: 5px;
+}
+.web-name small {
+  font-size: 12px;
+  font-weight: 400;
+  display: block;
+  max-width: 100%;
+}
+.web-page-name strong {
+  display: block;
+}
+.web-share {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.web-share div {
+  position: relative;
+  flex: 1;
+  height: 11px;
+  background: #ece5d1;
+  border: 1px solid #b9ac8e;
+  box-shadow: inset 1px 1px #d6cbb2;
+}
+.web-share i {
+  display: block;
+  min-width: 1px;
+  height: 100%;
+  background: #75be8a;
+}
+.web-share div::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 6px, #fff8e580 6px 7px);
+}
+.web-share span {
+  width: 36px;
+  font-size: 12px;
+}
+.web-footnote {
+  margin: 3px;
+}
+.web-empty {
+  text-align: center;
+}
+.web-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+  margin: 10px 0 14px;
+}
+.web-choices button {
+  padding: 13px 6px 12px;
+  flex-direction: column;
+  line-height: 1.4;
+  gap: 6px;
+  white-space: normal;
+}
+.web-choices button span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+.web-choices button.selected small {
+  color: #235133;
+}
+.web-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.65;
+  font-size: 13px;
+  background: #e4efd8;
+  color: #244f32;
+  padding: 10px 12px;
+  border: 1px solid #95a584;
+}
+.web-notice .lucide {
+  margin-top: 3px;
+}
+.web-notice.caution {
+  background: #ffe8c6;
+  color: #78411d;
+  border-color: #c68a59;
+}
+.web-list-head {
+  margin: 17px 0 10px;
+}
+.web-options textarea {
+  width: 100%;
+  resize: vertical;
+  display: block;
+  font: 14px/1.5 var(--mono);
+  color: var(--ink);
+  padding: 8px 11px;
+  min-height: 72px;
+  border-radius: 0;
+  margin: 0 0 5px;
+}
+.web-options textarea:focus {
+  outline: 2px solid #568966;
+  outline-offset: 1px;
+}
+.web-options .note {
+  margin: 14px 0 15px;
+}
+.web-invalid {
+  color: #952e16;
+}
+
+@media (max-width: 1020px) {
+  .web-entry {
+    grid-template-columns: minmax(140px, 2fr) minmax(70px, 1fr) 75px 73px 32px 91px;
+    gap: 9px;
+  }
+  .web-summary > div {
+    padding-inline: 13px;
+  }
+  .web-name {
+    gap: 8px;
+  }
+}
+@media (max-width: 850px) {
+  .web-summary {
+    grid-template-columns: 125px minmax(195px, 1fr) 62px 95px;
+  }
+  .web-summary > div {
+    padding-inline: 8px;
+  }
+  .web-summary strong {
+    font-size: 20px;
+  }
+  .web-split b {
+    font-size: 13px;
+    margin-left: 2px;
+  }
+  .web-split .row {
+    gap: 2px;
+  }
+  .web-entry {
+    grid-template-columns: minmax(130px, 1fr) 42px 65px 65px 30px 82px;
+    font-size: 12px;
+    gap: 7px;
+  }
+  .web-share div,
+  .web-index,
+  .web-policy {
+    display: none;
+  }
+  .web-share {
+    justify-content: flex-end;
+  }
+  .web-page-name,
+  .web-name button.web-domain {
+    font-size: 13px;
+  }
+  .web-intro {
+    padding: 18px;
+  }
+  .web-onboard .note {
+    font-size: 12px;
+  }
+}
+@media (max-width: 705px) {
+  .web-summary {
+    grid-template-columns: 113px minmax(172px, 1fr) 58px 82px;
+  }
+  .web-entry {
+    padding-inline: 8px;
+    gap: 6px;
+  }
+  .web-split b {
+    display: block;
+    margin-left: 0;
+  }
+  .web-entry .web-name small {
+    font-size: 11px;
+  }
+  .web-readout {
+    font-size: 12px;
+  }
+  .web-intro p {
+    font-size: 13px;
+  }
+}
