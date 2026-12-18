@@ -436,3 +436,21 @@ fn replay_entire_day_then_reopen() {
     );
     assert!(size < 5 * 1024 * 1024);
 }
+
+#[test]
+fn csv_separates_device_application_and_proxy_columns() {
+    let (_d, mut store) = setup();
+    store.write(&data()).unwrap();
+    let csv = export(&current(&store), &Settings::default());
+    let rows: Vec<Vec<&str>> = csv.lines().map(|row| row.split(',').collect()).collect();
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|row| row.len() == 27));
+    assert_eq!(rows[1][2], "整机");
+    assert_eq!(&rows[1][9..15], &["1048576", "100", "60", "60", "60", "0"]);
+    assert!(rows[1][15..].iter().all(|cell| cell.is_empty()));
+    assert_eq!(rows[2][2], "应用");
+    assert!(rows[2][9..15].iter().all(|cell| cell.is_empty()));
+    assert_eq!(&rows[2][15..19], &["700", "200", "1048576", "3"]);
+    assert_eq!(rows[2][19], "900");
+    assert_eq!(rows[2][23], "1048579");
+}

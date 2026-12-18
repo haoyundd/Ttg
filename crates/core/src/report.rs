@@ -240,12 +240,40 @@ fn cell(value: &str) -> String {
     )
 }
 
-/// CSV 使用 UTF-8 BOM 和原始字节。未能采集的列留空。
+/// UTF-8 BOM 便于 Excel 打开。汇总行只填整机列，应用行分别列出网络和回环代理，避免相加。
 pub fn export(report: &Report, prefs: &Settings) -> String {
-    use std::fmt::Write;
     let mut result = String::from(
-        "\u{feff}开始日期,结束日期,应用,分类,前台秒数,活跃秒数,空闲秒数,网络下载字节,网络上传字节,本机代理下载字节,本机代理上传字节\r\n",
+        "\u{feff}开始日期,结束日期,类型,进程,应用,分类,屏幕秒数,活跃秒数,空闲秒数,整机下载字节,整机上传字节,观测秒数,网卡覆盖秒数,分应用覆盖秒数,丢失事件数,网络下载字节,网络上传字节,本机代理下载字节,本机代理上传字节,网络前台字节,网络后台字节,网络离开字节,网络状态未知字节,代理前台字节,代理后台字节,代理离开字节,代理状态未知字节\r\n",
     );
+    let row = |kind: &str| {
+        let mut fields = [const { String::new() }; 27];
+        fields[0] = report.first.to_string();
+        fields[1] = report.last.to_string();
+        fields[2] = kind.to_owned();
+        fields
+    };
+    let mut append_row = |fields: [String; 27]| {
+        result.push_str(&fields.join(","));
+        result.push_str("\r\n");
+    };
+    let n = report.total.net;
+    let mut device = row("整机");
+    if n.observed > 0 || report.total.screen > 0 {
+        device[6] = report.total.screen.to_string();
+        device[7] = report.total.active.to_string();
+        device[8] = report.total.idle.to_string();
+    }
+    if n.device > 0 {
+        device[9] = n.bytes.rx.to_string();
+        device[10] = n.bytes.tx.to_string();
+    }
+    if n.observed > 0 || n.lost > 0 {
+        device[11] = n.observed.to_string();
+        device[12] = n.device.to_string();
+        device[13] = n.perapp.to_string();
+        device[14] = n.lost.to_string();
+    }
+    append_row(device);
     for (key, v) in &report.apps {
         let rule = prefs.rules.get(key);
         let name = match key.as_str() {
@@ -259,28 +287,27 @@ pub fn export(report: &Report, prefs: &Settings) -> String {
         };
         let category = rule.map_or("", |r| r.category.as_str());
         let b = v.traffic;
-        let val = |n: i64| {
-            if report.total.net.perapp > 0 || n > 0 {
-                n.to_string()
-            } else {
-                String::new()
+        let mut fields = row("应用");
+        if !key.starts_with(':') {
+            fields[3] = cell(key);
+        }
+        fields[4] = cell(name);
+        fields[5] = cell(category);
+        fields[6] = v.screen.to_string();
+        fields[7] = v.active.to_string();
+        fields[8] = v.idle.to_string();
+        // 服务缺测与已测得的零收发分开。若存在延迟事件，即使整分钟覆盖为零也保留实测值。
+        if n.perapp > 0 || b != Channels::default() {
+            fields[15] = b.direct.rx.to_string();
+            fields[16] = b.direct.tx.to_string();
+            fields[17] = b.proxy.rx.to_string();
+            fields[18] = b.proxy.tx.to_string();
+            for (i, context) in v.contexts.iter().enumerate() {
+                fields[19 + i] = context.direct.total().to_string();
+                fields[23 + i] = context.proxy.total().to_string();
             }
-        };
-        let _ = write!(
-            result,
-            "{},{},{},{},{},{},{},{},{},{},{}\r\n",
-            report.first,
-            report.last,
-            cell(name),
-            cell(category),
-            v.screen,
-            v.active,
-            v.idle,
-            val(b.direct.rx),
-            val(b.direct.tx),
-            val(b.proxy.rx),
-            val(b.proxy.tx)
-        );
+        }
+        append_row(fields);
     }
     result
 }
