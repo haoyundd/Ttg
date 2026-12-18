@@ -94,7 +94,8 @@ watch([host, byPage, webBrowser, search, sort], () => {
 // 进入域名明细时保留所选浏览器和日期。
 function drill(domain: string) {
   host.value = domain
-  search.value = ''
+  // 按标题找到的网站，进入后仍只展示相关页面。按域名找到的网站则展示整个站点。
+  if (domain.includes(search.value.trim().toLowerCase())) search.value = ''
 }
 // 返回全站视图时清除可能含有网页标题的搜索框。
 function back() {

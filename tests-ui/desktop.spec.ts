@@ -8,6 +8,7 @@ async function open(
     | 'fresh'
     | 'history'
     | 'webHistory'
+    | 'webDuplicates'
     | 'offline'
     | 'empty'
     | 'unknownDisplay'
@@ -15,6 +16,7 @@ async function open(
     | 'restricted' = 'history',
 ) {
   await page.addInitScript((mode) => {
+    const webSample = mode === 'webHistory' || mode === 'webDuplicates'
     const empty = mode === 'empty' || mode === 'fresh'
     const start = Date.parse('2026-12-18T00:00:00+08:00') / 1000
     const names = [
@@ -55,7 +57,7 @@ async function open(
         dailyMib: 10240,
         monthlyMib: 0,
         network: true,
-        web: { mode: mode === 'webHistory' ? 'pages' : 'off', domains: [], onlyListed: false },
+        web: { mode: webSample ? 'pages' : 'off', domains: [], onlyListed: false },
         rules: Object.fromEntries(entries),
       } as Settings,
     }
@@ -115,30 +117,33 @@ async function open(
           end: start + 31150 + i * 150,
         }))
     // 可复核的虚构数据只存在于浏览器测试上下文，两个浏览器共享一个页面。
-    let records: WebStat[] =
-      mode === 'webHistory'
-        ? [
-            ['learn.example.com', '线性代数 · 特征向量与特征值', '1', 'chrome', 2015, 1420, 3, 69001],
-            ['learn.example.com', '线性代数 · 特征向量与特征值', '1', 'msedge', 185, 80, 1, 69305],
-            ['learn.example.com', '概率论 · 条件概率', '2', 'chrome', 1130, 794, 2, 67105],
-            ['learn.example.com', '', '', 'chrome', 225, 120, 1, 64555],
-            ['video.example.com', '周末旅行 · 走进山间', '3', 'chrome', 2390, 748, 7, 63105],
-            ['docs.example.org', '毕业论文写作课 · 访谈提纲', '4', 'chrome', 1450, 1345, 4, 59633],
-            ['news.example.com', '本周阅读选编', '5', 'msedge', 763, 623, 6, 48874],
-            ['mail.example.org', '收件箱', '6', 'chrome', 324, 253, 5, 42667],
-            ['example.net', '', '7', 'chrome', 142, 0, 1, 41700],
-          ].map(([host, title, id, browser, screen, active, segments, at]) => ({
-            host: String(host),
-            title: String(title),
-            pageId: String(id).repeat(32),
-            browser: browser as WebStat['browser'],
-            screen: Number(screen),
-            active: Number(active),
-            idle: Number(screen) - Number(active),
-            segments: Number(segments),
-            lastSeen: start + Number(at),
-          }))
-        : []
+    let records: WebStat[] = webSample
+      ? [
+          ['learn.example.com', '线性代数 · 特征向量与特征值', '1', 'chrome', 2015, 1420, 3, 69001],
+          ['learn.example.com', '线性代数 · 特征向量与特征值', '1', 'msedge', 185, 80, 1, 69305],
+          ['learn.example.com', '概率论 · 条件概率', '2', 'chrome', 1130, 794, 2, 67105],
+          ['learn.example.com', '', '', 'chrome', 225, 120, 1, 64555],
+          ['video.example.com', '周末旅行 · 走进山间', '3', 'chrome', 2390, 748, 7, 63105],
+          ['docs.example.org', '毕业论文写作课 · 访谈提纲', '4', 'chrome', 1450, 1345, 4, 59633],
+          ['news.example.com', '本周阅读选编', '5', 'msedge', 763, 623, 6, 48874],
+          ['mail.example.org', '收件箱', '6', 'chrome', 324, 253, 5, 42667],
+          ['example.net', '', '7', 'chrome', 142, 0, 1, 41700],
+        ].map(([host, title, id, browser, screen, active, segments, at]) => ({
+          host: String(host),
+          title: String(title),
+          pageId: String(id).repeat(32),
+          browser: browser as WebStat['browser'],
+          screen: Number(screen),
+          active: Number(active),
+          idle: Number(screen) - Number(active),
+          segments: Number(segments),
+          lastSeen: start + Number(at),
+        }))
+      : []
+    if (mode === 'webDuplicates') {
+      records[2].title = records[0].title
+      records[5].title = '很长的标题'.repeat(30)
+    }
     Object.defineProperty(window, '__TAURI_INTERNALS__', {
       value: {
         metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
@@ -613,4 +618,27 @@ test('最小窗口与放大布局下的网站记录和授权控件可达', async
     expect(await dialog.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1)
     await dialog.getByRole('button', { name: '取消' }).click()
   }
+})
+
+test('同名网页分别计时，搜索标题后仍只展示相关页面', async ({ page }) => {
+  await open(page, 'webDuplicates')
+  await go(page, 6)
+  const input = page.getByLabel('搜索域名或标题')
+  await input.fill('特征向量')
+  const items = page.getByRole('listitem')
+  await expect(items).toHaveCount(1)
+  await items.first().getByRole('button').click()
+  await expect(input).toHaveValue('特征向量')
+  await expect(items).toHaveCount(2)
+  await expect(items.nth(0)).toContainText('#111111')
+  await expect(items.nth(1)).toContainText('#222222')
+  await expect(items.nth(0)).toContainText('00:36:40')
+  await expect(items.nth(1)).toContainText('00:18:50')
+  await page.getByRole('button', { name: '全部网站', exact: true }).click()
+  await page.getByRole('button', { name: '按网页' }).click()
+  await page.setViewportSize({ width: 660, height: 420 })
+  await expect(page.locator('.web-page-name').filter({ hasText: '很长的标题' })).toHaveCount(1)
+  expect(
+    await page.locator('.web-list').evaluate((e) => e.scrollWidth - e.clientWidth),
+  ).toBeLessThanOrEqual(1)
 })
