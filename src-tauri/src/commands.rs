@@ -8,10 +8,10 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fs::OpenOptions, io::Write, sync::MutexGuard};
 use tauri::{AppHandle, Manager, State};
-use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use ttg_core::{Period, Report, Settings, export, today};
 use ttg_storage::Budget;
+use ttg_windows::startup;
 
 type Response<T> = std::result::Result<T, String>;
 pub fn lock(state: &AppState) -> Response<MutexGuard<'_, Engine>> {
@@ -29,15 +29,16 @@ pub struct Config {
     prefs: Settings,
     autostart: bool,
     can_import: bool,
+    startup_blocked: bool,
     version: &'static str,
 }
 
 #[tauri::command]
-pub fn config(app: AppHandle, state: State<'_, AppState>) -> Response<Config> {
+pub fn config(state: State<'_, AppState>) -> Response<Config> {
     let s = lock(&state)?;
     let can_import = s.legacy.is_file() && s.store.can_import().map_err(error)?;
     let autostart = if s.prefs.started {
-        app.autolaunch().is_enabled().map_err(error)?
+        startup::enabled().map_err(error)?
     } else {
         true
     };
@@ -45,6 +46,7 @@ pub fn config(app: AppHandle, state: State<'_, AppState>) -> Response<Config> {
         prefs: s.prefs.clone(),
         autostart,
         can_import,
+        startup_blocked: startup::blocked(),
         version: env!("CARGO_PKG_VERSION"),
     })
 }
@@ -72,27 +74,25 @@ pub struct Data {
 }
 
 /// 数据查询只接受日期和应用短名。统计规则和历史对比均由 Rust 统一计算。
-fn read(engine: &Engine, query: &Query) -> Result<Data> {
-    let p = &engine.prefs;
+fn read(engine: MutexGuard<'_, Engine>, query: &Query) -> Result<Data> {
+    // 同时截取已落盘和待提交的两部分；释放写锁后再聚合，避免长查询中断采集。
+    let reader = engine.store.reader()?;
+    let pending = engine.sampler.pending.clone();
+    let prefs = engine.prefs.clone();
+    let icon_cache = engine.icons.clone();
+    drop(engine);
+    let p = &prefs;
     let period = Period::new(query.first, query.last, p.day_start)?;
-    let load = |span: &Period, timeline| {
-        engine.store.report(
-            span,
-            p,
-            &engine.sampler.pending,
-            query.app.as_deref(),
-            timeline,
-        )
-    };
+    let load =
+        |span: &Period, timeline| reader.report(span, p, &pending, query.app.as_deref(), timeline);
     let report = load(&period, query.timeline)?;
     let previous = if query.compare {
         Some(load(&period.previous(p.day_start)?, false)?.total)
     } else {
         None
     };
-    let budgets = engine.store.budgets(today(p.day_start), p)?;
-    let icons = engine
-        .icons
+    let budgets = reader.budgets(today(p.day_start), p)?;
+    let icons = icon_cache
         .iter()
         .filter_map(|(key, img)| {
             if report.apps.contains_key(key) && p.mask(key) == *key {
@@ -115,7 +115,7 @@ pub async fn report(app: AppHandle, query: Query) -> Response<Data> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let s = lock(&state)?;
-        read(&s, &query).map_err(error)
+        read(s, &query).map_err(error)
     })
     .await
     .map_err(error)?
@@ -123,12 +123,7 @@ pub async fn report(app: AppHandle, query: Query) -> Response<Data> {
 
 /// 只有用户主动保存时才写自启项。存储失败会恢复原来的自启状态。
 #[tauri::command]
-pub fn configure(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    prefs: Settings,
-    autostart: bool,
-) -> Response<()> {
+pub fn configure(state: State<'_, AppState>, prefs: Settings, autostart: bool) -> Response<()> {
     let mut s = lock(&state)?;
     prefs.validate().map_err(error)?;
     if !prefs.started {
@@ -137,15 +132,8 @@ pub fn configure(
     if prefs.recording() {
         s.claim().map_err(error)?;
     }
-    let manager = app.autolaunch();
-    let before = manager.is_enabled().map_err(error)?;
-    let apply = |value: bool| {
-        if value {
-            manager.enable()
-        } else {
-            manager.disable()
-        }
-    };
+    let before = startup::enabled().map_err(error)?;
+    let apply = startup::set;
     if before != autostart {
         apply(autostart).map_err(error)?;
     }
@@ -212,15 +200,17 @@ pub async fn save_file(app: AppHandle, query: Option<Query>) -> Response<bool> {
         let state = app.state::<AppState>();
         let mut s = state.lock().map_err(|_| anyhow::anyhow!("无法访问数据"))?;
         if let Some(q) = query {
-            let report = read(&s, &q)?.report;
-            let csv = export(&report, &s.prefs);
-            drop(s);
+            let prefs = s.prefs.clone();
+            let report = read(s, &q)?.report;
+            let csv = export(&report, &prefs);
             let mut output = OpenOptions::new().create_new(true).write(true).open(path)?;
             output.write_all(csv.as_bytes())?;
             output.sync_all()?;
         } else {
             s.flush()?;
-            s.store.backup(&path)?;
+            let reader = s.store.reader()?;
+            drop(s);
+            reader.backup(&path)?;
         }
         Ok(true)
     })

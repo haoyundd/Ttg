@@ -6,7 +6,18 @@ import DialogBox from '../components/DialogBox.vue'
 import AppMark from '../components/AppMark.vue'
 import TrendChart from '../components/TrendChart.vue'
 import { bytes, duration, sum } from '../format'
-import { detail, busy, saveRule, prefs, display, query, report, hasApps, error } from '../session'
+import {
+  detail,
+  busy,
+  saveRule,
+  prefs,
+  display,
+  query,
+  report,
+  hasApps,
+  error,
+  welcome,
+} from '../session'
 import { ruleDefaults, type Data, type Rule, type Slot } from '../models'
 const key = detail.value
 const rule = ref<Rule>({ ...ruleDefaults(), ...prefs.value?.rules[key] })
@@ -70,7 +81,8 @@ async function submit() {
         >
       </div>
     </template>
-    <form @submit.prevent="submit">
+    <p v-if="welcome.preview" class="note">完成首次设置后可以修改应用规则。</p>
+    <form v-else @submit.prevent="submit">
       <div class="two-grid fields">
         <label
           >显示别名<input v-model.trim="rule.label" type="text" maxlength="60" :placeholder="key"

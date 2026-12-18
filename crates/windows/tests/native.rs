@@ -138,3 +138,67 @@ fn real_desktop_probe() {
     assert_ne!(window.state, ttg_core::Presence::DisplayUnknown);
     assert!(!adapters().is_empty());
 }
+
+/// 持续读取真实桌面和网卡。进程名立即替换，结果只输出各项有效采样秒数和合计。
+#[test]
+#[ignore = "仅用于本机非提权连续采样验收"]
+fn sustained_desktop_probe() {
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    use ttg_core::{PRIVATE, Sample, Sampler, Settings};
+    listen();
+    std::thread::sleep(Duration::from_secs(1));
+    let begin = Instant::now();
+    let mut sampler = Sampler::default();
+    let p = Settings::default();
+    for i in 0..=180 {
+        let at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let (mut window, _) = foreground(5, at);
+        if window.state.lit() {
+            window.app = PRIVATE.into();
+        }
+        let s = Sample {
+            at,
+            tick: ticks(),
+            adapters: adapters(),
+            window,
+            live: false,
+        };
+        sampler.observe(s, vec![], 0, &p);
+        if i < 180 {
+            std::thread::sleep(Duration::from_secs(i + 1).saturating_sub(begin.elapsed()));
+        }
+    }
+    let seconds = sampler
+        .pending
+        .minutes
+        .values()
+        .map(|m| m.observed)
+        .sum::<i64>();
+    let covered = sampler
+        .pending
+        .minutes
+        .values()
+        .map(|m| m.device)
+        .sum::<i64>();
+    let amount = sampler
+        .pending
+        .minutes
+        .values()
+        .map(|m| m.bytes.total())
+        .sum::<i64>();
+    let accounted = sampler
+        .pending
+        .activities
+        .iter()
+        .map(|a| a.end - a.start)
+        .sum::<i64>();
+    println!(
+        "probe: seconds={seconds}, activity={accounted}, valid_adapter_seconds={covered}, total_bytes={amount}"
+    );
+    assert_eq!(accounted, seconds);
+    assert!((178..=182).contains(&seconds));
+    assert!(covered > 0 && amount > 0);
+}

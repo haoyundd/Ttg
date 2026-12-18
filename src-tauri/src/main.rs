@@ -86,12 +86,6 @@ fn main() {
                 shell::reopen(app);
             }
         }))
-        .plugin(
-            tauri_plugin_autostart::Builder::new()
-                .app_name("Ttg")
-                .arg("--background")
-                .build(),
-        )
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -151,7 +145,7 @@ fn main() {
             if app
                 .state::<AppState>()
                 .lock()
-                .is_ok_and(|engine| engine.prefs.close_to_tray)
+                .is_ok_and(|engine| engine.prefs.started && engine.prefs.close_to_tray)
             {
                 api.prevent_exit();
             }

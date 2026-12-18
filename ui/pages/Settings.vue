@@ -5,6 +5,7 @@ import { Settings2, ShieldCheck, Bell, Database, Save, Trash2, Download, Eye } f
 import PanelBox from '../components/PanelBox.vue'
 import {
   cfg,
+  welcome,
   prefs,
   busy,
   save,
@@ -23,6 +24,10 @@ const start = ref(cfg.value!.autostart)
 const hidden = computed(() => Object.keys(prefs.value?.rules ?? {}))
 watch(prefs, (current) => {
   if (!current) return
+  if (current.started && !draft.value.started) {
+    reset()
+    return
+  }
   // 后台暂停、备份和单条应用规则的修改不应覆盖尚未提交的偏好。
   draft.value = { ...draft.value, rules: current.rules, started: current.started, paused: current.paused }
 })
@@ -38,11 +43,16 @@ function clear() {
 }
 </script>
 <template>
-  <form class="stack preferences" @submit.prevent="submit">
+  <form :inert="welcome.preview" class="stack preferences" @submit.prevent="submit">
     <div class="two-grid settings-grid">
       <PanelBox title="启动与记录" caption="GENERAL" :icon="Settings2">
         <label class="control"
-          ><span>登录 Windows 后启动<small>静默进入系统托盘，不弹出主窗口</small></span
+          ><span
+            >登录 Windows 后启动<small>{{
+              cfg?.startupBlocked && start
+                ? '已被系统禁用，请在任务管理器的启动应用中启用'
+                : '静默进入系统托盘，不弹出主窗口'
+            }}</small></span
           ><input v-model="start" type="checkbox"
         /></label>
         <label class="control"

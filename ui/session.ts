@@ -3,6 +3,8 @@ import { invoke } from '@tauri-apps/api/core'
 import type { Config, Data, Live, Page, Query, Row, Rule, Settings } from './models'
 import { shift } from './format'
 
+// 首次预览只切换前端界面。保留用户勾选，确认开始前不写设置、不创建自启动项。
+export const welcome = ref({ preview: false, autostart: true, network: true, imported: false })
 export const page = ref<Page>('overview')
 export const range = ref<'today' | 'yesterday' | 'week' | 'month' | 'custom'>('today')
 export const custom = ref({ first: '', last: '' })
@@ -141,7 +143,7 @@ async function poll() {
       cfg.value = await invoke<Config>('config')
       await refresh()
     } else if (
-      ++ticks % 5 === 0 &&
+      ++ticks % (singleDay.value ? 5 : 30) === 0 &&
       includesToday.value &&
       next.recording &&
       !loading.value &&

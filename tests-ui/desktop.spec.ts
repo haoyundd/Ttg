@@ -188,6 +188,22 @@ test('六页可用，宽度不溢出', async ({ page }) => {
   }
   expect(failures).toEqual([])
 })
+test('首次预览不写设置、可返回引导且保留导入机会和勾选状态', async ({ page }) => {
+  await open(page, 'fresh')
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('checkbox').first().uncheck()
+  await dialog.getByText('先看看').click()
+  await expect(dialog).not.toBeVisible()
+  await expect(page.getByText('尚未开始', { exact: true })).toBeVisible()
+  await go(page, 5)
+  await expect(page.locator('.preferences')).toHaveAttribute('inert', '')
+  await page.getByRole('button', { name: '首次设置' }).click()
+  await expect(dialog.getByRole('checkbox').first()).not.toBeChecked()
+  await expect(dialog.getByText('导入旧记录')).toBeVisible()
+  await dialog.getByText('开始记录').click()
+  await expect(dialog).not.toBeVisible()
+  await expect(page.locator('.preferences input[type="checkbox"]').first()).not.toBeChecked()
+})
 test('首次选择可导入并取消登录启动', async ({ page }) => {
   await open(page, 'fresh')
   const dialog = page.getByRole('dialog')

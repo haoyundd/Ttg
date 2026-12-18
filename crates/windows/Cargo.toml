@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 ttg-core.workspace = true
 windows-sys.workspace = true
+windows-registry = "0.6"
 anyhow.workspace = true
 base64 = "0.22"
 png = "0.18"

@@ -4,6 +4,7 @@ mod icons;
 pub mod pipe;
 pub mod protocol;
 mod proxy;
+pub mod startup;
 pub use desktop::*;
 pub use icons::app_icon;
 pub use proxy::{parse_ports, proxy_ports};

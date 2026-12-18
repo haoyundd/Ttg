@@ -22,6 +22,7 @@ import {
 import { page, go } from './session'
 import {
   cfg,
+  welcome,
   today,
   live,
   loading,
@@ -108,7 +109,7 @@ onBeforeUnmount(() => {
         </button>
         <button
           aria-label="关闭窗口"
-          :title="cfg?.prefs.closeToTray ? '关闭到托盘' : '退出'"
+          :title="cfg?.prefs.started && cfg.prefs.closeToTray ? '关闭到托盘' : '退出'"
           @click="native().close()"
         >
           <X />
@@ -136,14 +137,18 @@ onBeforeUnmount(() => {
         </div>
         <span class="dateline">{{ calendar(today) }}</span>
         <span class="spacer" />
-        <template v-if="page !== 'settings'">
-          <RangePicker />
-          <button class="primary record" :disabled="busy" @click="toggle">
-            <RefreshCw v-if="live?.error" /><Pause v-else-if="recording" /><Play v-else />{{
-              live?.error ? '重试' : recording ? '暂停记录' : '继续记录'
-            }}
-          </button>
-        </template>
+        <RangePicker v-if="page !== 'settings'" />
+        <button v-if="welcome.preview" class="primary record" @click="welcome.preview = false">
+          <Play />首次设置
+        </button>
+        <button v-else-if="page !== 'settings'" class="primary record" :disabled="busy" @click="toggle">
+          <RefreshCw v-if="live?.error" /><Pause v-else-if="recording" /><Play v-else />{{
+            live?.error ? '重试' : recording ? '暂停记录' : '继续记录'
+          }}
+        </button>
+      </div>
+      <div v-if="welcome.preview" class="warning" role="status">
+        <ShieldCheck />正在预览，尚未开始记录或设置登录启动。点击「首次设置」可导入旧记录并开始。
       </div>
       <div v-if="error || live?.error" class="warning" role="alert">
         <TriangleAlert /> <span>{{ error || live?.error }}</span><span class="spacer" />
@@ -161,7 +166,7 @@ onBeforeUnmount(() => {
       <span class="foot-hint"><ShieldCheck />数据仅保存在本机</span>
       <i class="grip" :class="{ loading }" />
     </footer>
-    <Welcome v-if="cfg && !cfg.prefs.started" />
+    <Welcome v-if="cfg && !cfg.prefs.started && !welcome.preview" />
     <AppDetail v-if="detail" :key="detail" />
     <div v-if="toast" role="status" class="toast raised">{{ toast }}</div>
   </div>
