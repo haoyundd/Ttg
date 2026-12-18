@@ -4038,6 +4038,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "rusqlite",
+ "serde",
  "serde_json",
  "tempfile",
  "ttg-core",
