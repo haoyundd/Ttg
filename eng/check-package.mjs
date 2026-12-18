@@ -14,6 +14,11 @@ for (const name of ['TtgDesktop.exe', 'ttg-network.exe']) {
     if (i !== -1) original.write('NSS', i + marker.length - 3, 'ascii')
   }
   assert.ok(extracted.equals(original), name + ' 与构建产物不一致')
+  // 检查解包后的 DLL 名称，防止构建选项退回动态 MSVC 运行库而仅在开发机上通过。
+  assert.ok(
+    !/(?:VCRUNTIME|MSVCP)14\d(?:_\d+)?\.dll\x00/i.test(extracted.toString('latin1')),
+    name + ' 仍依赖单独安装的 MSVC 运行库',
+  )
   console.log(name + ' x64 verified, ' + original.length + ' bytes')
 }
 
