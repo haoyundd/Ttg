@@ -5,5 +5,15 @@ export default defineConfig({
   plugins: [vue()],
   clearScreen: false,
   server: { watch: { ignored: ['**/src-tauri/**', '**/artifacts/**', '**/target/**'] } },
-  build: { target: 'es2022', chunkSizeWarningLimit: 640 }
+  build: {
+    target: 'es2022',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('/echarts/') || id.includes('/zrender/')) return 'charts'
+        },
+      },
+    },
+    chunkSizeWarningLimit: 600,
+  },
 })

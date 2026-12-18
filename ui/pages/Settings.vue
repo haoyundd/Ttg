@@ -1,0 +1,134 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
+import { Settings2, ShieldCheck, Bell, Database, Save, Trash2, Download, Eye } from 'lucide-vue-next'
+import PanelBox from '../components/PanelBox.vue'
+import {
+  cfg,
+  prefs,
+  busy,
+  save,
+  action,
+  saveFile,
+  showApp,
+  display,
+  live,
+  networkText,
+  retry,
+} from '../session'
+import { pad } from '../format'
+import type { Settings } from '../models'
+const draft = ref<Settings>(structuredClone(prefs.value!))
+const start = ref(cfg.value!.autostart)
+const hidden = computed(() => Object.keys(prefs.value?.rules ?? {}))
+watch(prefs, (current) => {
+  if (!current) return
+  // 后台暂停、备份和单条应用规则的修改不应覆盖尚未提交的偏好。
+  draft.value = { ...draft.value, rules: current.rules, started: current.started, paused: current.paused }
+})
+async function submit() {
+  if (await save(draft.value, start.value)) draft.value = structuredClone(prefs.value!)
+}
+function reset() {
+  draft.value = structuredClone(prefs.value!)
+  start.value = cfg.value!.autostart
+}
+function clear() {
+  void action(() => invoke('clear_history'), '历史记录已清空')
+}
+</script>
+<template>
+  <form class="stack preferences" @submit.prevent="submit">
+    <div class="two-grid settings-grid">
+      <PanelBox title="启动与记录" caption="GENERAL" :icon="Settings2">
+        <label class="control"
+          ><span>登录 Windows 后启动<small>静默进入系统托盘，不弹出主窗口</small></span
+          ><input v-model="start" type="checkbox"
+        /></label>
+        <label class="control"
+          ><span>关闭窗口后继续记录<small>可从托盘菜单彻底退出</small></span
+          ><input v-model="draft.closeToTray" type="checkbox"
+        /></label>
+        <label class="control"
+          ><span>空闲判定<small>阅读和看视频仍计入屏幕时间</small></span
+          ><span class="input-suffix"
+            ><input v-model.number="draft.idleMinutes" type="number" required min="1" max="120" />
+            分钟</span
+          ></label
+        >
+        <label class="control"
+          ><span>每日统计起点</span
+          ><select v-model.number="draft.dayStart">
+            <option v-for="h in 24" :key="h" :value="h - 1">{{ pad(h - 1) }}:00</option>
+          </select></label
+        >
+      </PanelBox>
+      <PanelBox title="额度与提醒" caption="ALERTS" :icon="Bell">
+        <label class="control"
+          ><span>每日屏幕使用时间</span
+          ><span class="input-suffix"
+            ><input v-model.number="draft.dailyMinutes" required type="number" min="0" max="1440" />
+            分钟</span
+          ></label
+        >
+        <label class="control"
+          ><span>整机每日流量</span
+          ><span class="input-suffix"
+            ><input v-model.number="draft.dailyMib" required type="number" min="0" max="10000000" />
+            MiB</span
+          ></label
+        >
+        <label class="control"
+          ><span>整机每月流量</span
+          ><span class="input-suffix"
+            ><input v-model.number="draft.monthlyMib" required type="number" min="0" max="10000000" />
+            MiB</span
+          ></label
+        >
+        <p class="note">
+          0 表示不提醒。流量达到 80% 和 100% 时分别提醒一次，不限速、不断网。1 GiB = 1024 MiB。
+        </p>
+      </PanelBox>
+      <PanelBox title="网络与隐私" caption="PRIVACY" :icon="ShieldCheck">
+        <label class="control"
+          ><span
+            >分应用网络采集<small>{{ networkText }}</small></span
+          ><input v-model="draft.network" type="checkbox"
+        /></label>
+        <div v-if="live?.network === 'offline'" class="row wrap">
+          <p class="note">服务未连接。可重新运行安装包安装网络组件。</p>
+          <button type="button" class="small" @click="retry">重试</button>
+        </div>
+        <p class="note">仅记录应用短名、时间和流量，不记录窗口标题、网址、键盘内容和网络正文。</p>
+        <h3>应用规则 · {{ hidden.length }}</h3>
+        <div v-if="hidden.length" class="rules">
+          <button v-for="key in hidden" :key="key" class="small" type="button" @click="showApp(key)">
+            <Eye v-if="prefs?.rules[key].hidden" />{{ display(key)
+            }}{{ prefs?.rules[key].hidden ? ' · 已隐藏' : '' }}
+          </button>
+        </div>
+        <p v-else class="note">在应用详情中配置别名、分类、隐藏或流量额度。</p>
+      </PanelBox>
+      <PanelBox title="本地数据" caption="STORAGE" :icon="Database">
+        <div class="control">
+          <span>备份统计数据库<small>创建独立、包含当前设置的 SQLite 副本</small></span
+          ><button type="button" class="small" :disabled="busy" @click="saveFile(true)">
+            <Download />备份
+          </button>
+        </div>
+        <div class="control">
+          <span>清空使用历史<small>先暂停记录。此操作无法撤销，保留设置。</small></span
+          ><button class="small danger" type="button" :disabled="busy || !prefs?.paused" @click="clear">
+            <Trash2 />清空
+          </button>
+        </div>
+        <p class="note">新版与旧版数据库分开保存。卸载程序会保留你的本地数据。</p>
+      </PanelBox>
+    </div>
+    <div class="save-bar raised row">
+      <span class="muted">Ttg v{{ cfg?.version }} · 本地模式</span><span class="spacer" />
+      <button type="button" :disabled="busy" @click="reset">撤销修改</button>
+      <button type="submit" class="primary" :disabled="busy"><Save />保存设置</button>
+    </div>
+  </form>
+</template>

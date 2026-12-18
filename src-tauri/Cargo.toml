@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 default-run = "ttg"
 
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

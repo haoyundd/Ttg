@@ -1,0 +1,51 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { ArrowRight, ArchiveRestore, Database, ShieldCheck } from 'lucide-vue-next'
+import { prefs, cfg, busy, action, save } from '../session'
+import DialogBox from '../components/DialogBox.vue'
+const autostart = ref(true)
+const network = ref(true)
+const imported = ref(false)
+async function adopt() {
+  imported.value = await action(() => invoke('adopt_legacy'))
+}
+async function begin(paused: boolean) {
+  if (!prefs.value) return
+  await save({ ...prefs.value, started: true, paused, network: network.value }, autostart.value)
+}
+</script>
+<template>
+  <DialogBox title="欢迎使用 Ttg" caption="FIRST RUN" fixed class="welcome">
+    <div class="intro inset">
+      <img src="/ttg.svg" width="86" height="86" alt="" />
+      <div>
+        <span class="caption">TTG / ACTIVITY MONITOR</span>
+        <h2>看看时间和流量都去了哪儿</h2>
+        <p>在本机记录屏幕时间、前台应用和网络用量。</p>
+      </div>
+    </div>
+    <div class="privacy-line row"><ShieldCheck />不会记录窗口标题、网址、键盘内容和网络正文。</div>
+    <label class="control"
+      ><span>登录 Windows 后自动启动<small>静默进入托盘，保留上次的暂停状态。</small></span
+      ><input v-model="autostart" type="checkbox"
+    /></label>
+    <label class="control"
+      ><span>统计分应用流量<small>需安装可选网络服务。服务不可用时仍可统计整机流量。</small></span
+      ><input v-model="network" type="checkbox"
+    /></label>
+    <div v-if="cfg?.canImport" class="legacy row">
+      <ArchiveRestore /><span
+        >发现旧版记录<small>可在开始前导入一次，原库保持不变。请先退出旧版。</small></span
+      ><span class="spacer" /><button :disabled="busy" @click="adopt">导入旧记录</button>
+    </div>
+    <div v-else-if="imported" class="row legacy"><Database />历史记录与设置已校验并导入。</div>
+    <div class="dialog-actions row">
+      <button class="flat" :disabled="busy" @click="getCurrentWindow().close()">稍后</button
+      ><span class="spacer" />
+      <button :disabled="busy" @click="begin(true)">先看看</button>
+      <button class="primary" :disabled="busy" @click="begin(false)">开始记录<ArrowRight /></button>
+    </div>
+  </DialogBox>
+</template>

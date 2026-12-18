@@ -53,7 +53,7 @@ fn start_sampler(handle: AppHandle) {
                 let _ = handle
                     .state::<shell::TrayMenu>()
                     .summary
-                    .set_text(&title.replace('\n', "  "));
+                    .set_text(title.replace('\n', "  "));
                 last_title = title;
             }
             if toggle != last_toggle {
