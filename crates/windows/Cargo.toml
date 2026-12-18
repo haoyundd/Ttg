@@ -1,0 +1,11 @@
+[package]
+name = "ttg-windows"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ttg-core.workspace = true
+windows-sys.workspace = true
+anyhow.workspace = true
+base64 = "0.22"
+png = "0.18"

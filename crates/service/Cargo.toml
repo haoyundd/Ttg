@@ -1,0 +1,11 @@
+[package]
+name = "ttg-network"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ttg-windows.workspace = true
+ttg-core.workspace = true
+windows-sys.workspace = true
+anyhow.workspace = true
+windows-service = "0.8"

@@ -1,0 +1,14 @@
+{
+  "identifier": "main-window",
+  "description": "本地仪表盘只控制自身窗口，数据操作通过受限的 Rust 命令完成。",
+  "windows": ["main"],
+  "permissions": [
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-close",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

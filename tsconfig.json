@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "useDefineForClassFields": true,
+    "module": "ESNext", "moduleResolution": "Bundler",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["vite/client"], "skipLibCheck": true,
+    "strict": true, "noUnusedLocals": true, "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true, "isolatedModules": true,
+    "noEmit": true, "verbatimModuleSyntax": true
+  },
+  "include": ["ui/**/*.ts", "ui/**/*.vue", "vite.config.ts"]
+}

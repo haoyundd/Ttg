@@ -1,0 +1,12 @@
+[package]
+name = "ttg-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+chrono-tz = "0.10"
