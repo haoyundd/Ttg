@@ -2,8 +2,10 @@
   <Folder Name="/src/">
     <Project Path="src/Ttg.Core/Ttg.Core.csproj" />
     <Project Path="src/Ttg.Data/Ttg.Data.csproj" />
+    <Project Path="src/Ttg.Windows/Ttg.Windows.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Ttg.Tests/Ttg.Tests.csproj" />
+    <Project Path="tests/Ttg.Windows.Tests/Ttg.Windows.Tests.csproj" />
   </Folder>
 </Solution>
