@@ -50,8 +50,9 @@ const missing = computed(() => (coverage.value ? coverage.value.observed - cover
     >
       <ShieldCheck /><strong>{{ networkText }}</strong>
       <span v-if="coverage?.observed"
-        >分应用覆盖 {{ percent(coverage.perapp, coverage.observed) }}% · 缺测 {{ duration(missing) }} ·
-        丢失事件 {{ coverage.lost }}</span
+        >网卡覆盖 {{ percent(coverage.device, coverage.observed) }}% · 分应用覆盖
+        {{ percent(coverage.perapp, coverage.observed) }}% · 分应用缺测 {{ duration(missing) }} · 丢失事件
+        {{ coverage.lost }}</span
       >
       <span v-else>本时段无有效采样</span>
       <span class="spacer" />

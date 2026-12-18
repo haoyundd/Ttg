@@ -88,7 +88,9 @@ function draw() {
         ? [
             series('活跃', '#72c996', (s) => (s.net.observed || s.screen ? s.active : null)),
             series('空闲', '#ffba72', (s) => (s.net.observed || s.screen ? s.idle : null)),
-            series('输入未知', '#cabf9f', (s) => Math.max(0, s.screen - s.active - s.idle)),
+            series('输入未知', '#cabf9f', (s) =>
+              s.net.observed || s.screen ? Math.max(0, s.screen - s.active - s.idle) : null,
+            ),
           ]
         : [
             series('下载', '#72c996', (s) => amount(s, 'rx')),

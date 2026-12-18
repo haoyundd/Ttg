@@ -34,7 +34,7 @@ const all = computed(() => {
   if (!props.network || !includesToday.value) return output
   const seen = new Set(output.map((r) => r.key))
   // 刚收到的实时采样可能早于下一次报表刷新，让新进程也能出现在实时排行。
-  for (const [key, c] of Object.entries(live.value?.apps ?? {})) {
+  for (const key of Object.keys(live.value?.apps ?? {})) {
     if (seen.has(key)) continue
     const zero = { direct: { rx: 0, tx: 0 }, proxy: { rx: 0, tx: 0 } }
     output.push({
@@ -47,7 +47,7 @@ const all = computed(() => {
         idle: 0,
         unknown: 0,
         net: { bytes: { rx: 0, tx: 0 }, observed: 0, device: 0, perapp: 0, lost: 0 },
-        traffic: c,
+        traffic: zero,
         contexts: [zero, zero, zero, zero],
       },
     })
@@ -184,13 +184,18 @@ function context(e: MouseEvent, key: string) {
                 >{{ bytes(appRate(r.key)?.rx, true) }}<br />{{ bytes(appRate(r.key)?.tx, true) }}</span
               >
             </td>
-            <td>{{ bytes(channelBytes(r).rx) }}</td>
-            <td>{{ bytes(channelBytes(r).tx) }}</td>
-            <td>{{ bytes(sum(r.value.contexts[1][channel])) }}</td>
-            <td>{{ bytes(sum(r.value.contexts[2][channel])) }}</td>
-            <td>
-              <strong>{{ bytes(sum(channelBytes(r))) }}</strong>
-            </td>
+            <template v-if="!sum(channelBytes(r))"
+              ><td v-for="n in 5" :key="n" title="等待累计用量刷新">—</td></template
+            >
+            <template v-else
+              ><td>{{ bytes(channelBytes(r).rx) }}</td>
+              <td>{{ bytes(channelBytes(r).tx) }}</td>
+              <td>{{ bytes(sum(r.value.contexts[1][channel])) }}</td>
+              <td>{{ bytes(sum(r.value.contexts[2][channel])) }}</td>
+              <td>
+                <strong>{{ bytes(sum(channelBytes(r))) }}</strong>
+              </td></template
+            >
           </template>
           <template v-else>
             <td>
