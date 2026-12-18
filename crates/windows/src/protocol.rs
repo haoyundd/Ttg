@@ -24,7 +24,7 @@ pub struct Frame {
 pub fn request(ports: &[u16]) -> [u8; HEARTBEAT] {
     let mut out = [0; HEARTBEAT];
     out[..4].copy_from_slice(&SIGNATURE);
-    for (dst, p) in out[4..].chunks_exact_mut(2).zip(ports) {
+    for (dst, p) in out[4..].as_chunks_mut::<2>().0.iter_mut().zip(ports) {
         dst.copy_from_slice(&p.to_le_bytes());
     }
     out
@@ -35,7 +35,9 @@ pub fn ports(buf: &[u8]) -> Result<Vec<u16>> {
         "不兼容的采集请求"
     );
     Ok(buf[4..]
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|p| u16::from_le_bytes([p[0], p[1]]))
         .filter(|p| *p != 0)
         .collect())
@@ -68,7 +70,7 @@ impl Frame {
             "无效的采集消息长度"
         );
         let mut rows = Vec::with_capacity(count);
-        for row in buf[16..].chunks_exact(SIZE) {
+        for row in buf[16..].as_chunks::<SIZE>().0 {
             let read = |at: usize| i64::from_le_bytes(row[at..at + 8].try_into().unwrap());
             let at = read(0);
             let pid = u32::from_le_bytes(row[8..12].try_into()?);

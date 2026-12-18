@@ -38,6 +38,14 @@ impl Store {
         read_settings(&self.db)
     }
 
+    /// 托盘只需要两个标量，避免在后台反复加载明细。
+    pub fn summary(&self, span: Span) -> Result<(i64, Option<i64>)> {
+        Ok(self.db.query_row("SELECT coalesce((SELECT sum(min(end,?2)-max(start,?1)) FROM activity
+            WHERE start>=coalesce((SELECT max(start) FROM activity WHERE start<?1),?1) AND start<?2 AND end>?1 AND state IN (1,2,3)),0),
+            (SELECT sum(rx+tx) FROM network WHERE at>=?1 AND at<?2 AND device>0)",[span.start,span.end],
+            |r|Ok((r.get(0)?,r.get(1)?)))?)
+    }
+
     pub fn last_end(&self) -> Result<i64> {
         Ok(self
             .db

@@ -52,10 +52,10 @@ pub fn app_icon(pid: u32, key: &str) -> Option<String> {
         }
         DestroyIcon(icon);
     }
-    if pixels.chunks_exact(4).all(|p| p[3] == 0) {
+    if pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
         return None;
     }
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         let alpha = pixel[3];
         if (1..255).contains(&alpha) {

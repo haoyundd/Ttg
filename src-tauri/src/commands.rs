@@ -1,0 +1,242 @@
+//! WebView 只调用白名单命令。备份、导出和清空确认始终由 Rust 发起系统对话框。
+use crate::{
+    AppState,
+    engine::{Engine, Live},
+};
+use anyhow::{Result, ensure};
+use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
+use std::{collections::HashMap, fs::OpenOptions, io::Write, sync::MutexGuard};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use ttg_core::{Period, Report, Settings, export, today};
+use ttg_storage::Budget;
+
+type Response<T> = std::result::Result<T, String>;
+pub fn lock(state: &AppState) -> Response<MutexGuard<'_, Engine>> {
+    state
+        .lock()
+        .map_err(|_| "统计线程异常，请重新启动 Ttg".into())
+}
+fn error(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Config {
+    prefs: Settings,
+    autostart: bool,
+    can_import: bool,
+    version: &'static str,
+}
+
+#[tauri::command]
+pub fn config(app: AppHandle, state: State<'_, AppState>) -> Response<Config> {
+    let s = lock(&state)?;
+    let can_import = s.legacy.is_file() && s.store.can_import().map_err(error)?;
+    let autostart = if s.prefs.started {
+        app.autolaunch().is_enabled().map_err(error)?
+    } else {
+        true
+    };
+    Ok(Config {
+        prefs: s.prefs.clone(),
+        autostart,
+        can_import,
+        version: env!("CARGO_PKG_VERSION"),
+    })
+}
+
+#[tauri::command]
+pub fn live(state: State<'_, AppState>) -> Response<Live> {
+    Ok(lock(&state)?.live())
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Query {
+    first: NaiveDate,
+    last: NaiveDate,
+    app: Option<String>,
+    timeline: bool,
+    compare: bool,
+}
+#[derive(Serialize)]
+pub struct Data {
+    report: Report,
+    previous: Option<ttg_core::Totals>,
+    budgets: Vec<Budget>,
+    icons: HashMap<String, String>,
+}
+
+/// 数据查询只接受日期和应用短名。统计规则和历史对比均由 Rust 统一计算。
+fn read(engine: &Engine, query: &Query) -> Result<Data> {
+    let p = &engine.prefs;
+    let period = Period::new(query.first, query.last, p.day_start)?;
+    let load = |span: &Period, timeline| {
+        engine.store.report(
+            span,
+            p,
+            &engine.sampler.pending,
+            query.app.as_deref(),
+            timeline,
+        )
+    };
+    let report = load(&period, query.timeline)?;
+    let previous = if query.compare {
+        Some(load(&period.previous(p.day_start)?, false)?.total)
+    } else {
+        None
+    };
+    let budgets = engine.store.budgets(today(p.day_start), p)?;
+    let icons = engine
+        .icons
+        .iter()
+        .filter_map(|(key, img)| {
+            if report.apps.contains_key(key) && p.mask(key) == *key {
+                Some((key.clone(), img.clone()?))
+            } else {
+                None
+            }
+        })
+        .collect();
+    Ok(Data {
+        report,
+        previous,
+        budgets,
+        icons,
+    })
+}
+
+#[tauri::command]
+pub async fn report(app: AppHandle, query: Query) -> Response<Data> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let s = lock(&state)?;
+        read(&s, &query).map_err(error)
+    })
+    .await
+    .map_err(error)?
+}
+
+/// 只有用户主动保存时才写自启项。存储失败会恢复原来的自启状态。
+#[tauri::command]
+pub fn configure(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    prefs: Settings,
+    autostart: bool,
+) -> Response<()> {
+    let mut s = lock(&state)?;
+    prefs.validate().map_err(error)?;
+    if !prefs.started {
+        return Err("请先完成首次设置".into());
+    }
+    if prefs.recording() {
+        s.claim().map_err(error)?;
+    }
+    let manager = app.autolaunch();
+    let before = manager.is_enabled().map_err(error)?;
+    let apply = |value: bool| {
+        if value {
+            manager.enable()
+        } else {
+            manager.disable()
+        }
+    };
+    if before != autostart {
+        apply(autostart).map_err(error)?;
+    }
+    if let Err(e) = s.configure(prefs) {
+        if before != autostart {
+            apply(before).map_err(|failure| format!("{e}，自启项恢复失败 {failure}"))?;
+        }
+        return Err(error(e));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn toggle(state: State<'_, AppState>) -> Response<()> {
+    lock(&state)?.toggle().map_err(error)
+}
+
+#[tauri::command]
+pub fn retry(state: State<'_, AppState>) -> Response<()> {
+    lock(&state)?.retry().map_err(error)
+}
+
+#[tauri::command]
+pub async fn adopt_legacy(app: AppHandle) -> Response<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut s = lock(&state)?;
+        s.claim().map_err(error)?;
+        let legacy = s.legacy.clone();
+        s.prefs = s.store.import(&legacy).map_err(error)?;
+        Ok(())
+    })
+    .await
+    .map_err(error)?
+}
+
+/// 文件目标必须由用户通过系统对话框选择，只创建新文件。
+#[tauri::command]
+pub async fn save_file(app: AppHandle, query: Option<Query>) -> Response<bool> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<bool> {
+        let (name, extension) = if let Some(q) = &query {
+            (format!("Ttg-{}-{}.csv", q.first, q.last), "csv")
+        } else {
+            (
+                format!("Ttg-{}.db", chrono::Local::now().format("%Y%m%d-%H%M%S")),
+                "db",
+            )
+        };
+        let Some(file) = app
+            .dialog()
+            .file()
+            .add_filter(extension, &[extension])
+            .set_file_name(name)
+            .blocking_save_file()
+        else {
+            return Ok(false);
+        };
+        let path = file.into_path()?;
+        ensure!(
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(extension)),
+            "请选择 .{extension} 文件"
+        );
+        let state = app.state::<AppState>();
+        let mut s = state.lock().map_err(|_| anyhow::anyhow!("无法访问数据"))?;
+        if let Some(q) = query {
+            let report = read(&s, &q)?.report;
+            let csv = export(&report, &s.prefs);
+            drop(s);
+            let mut output = OpenOptions::new().create_new(true).write(true).open(path)?;
+            output.write_all(csv.as_bytes())?;
+            output.sync_all()?;
+        } else {
+            s.flush()?;
+            s.store.backup(&path)?;
+        }
+        Ok(true)
+    })
+    .await
+    .map_err(error)?
+    .map_err(error)
+}
+
+#[tauri::command]
+pub async fn clear_history(app: AppHandle) -> Response<bool> {
+    tauri::async_runtime::spawn_blocking(move||{
+        if !app.dialog().message("将永久清除新版的使用记录、流量和提醒历史，保留设置。建议先备份，旧版数据不会被修改。")
+            .title("清空全部历史？").kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom("永久清除".into(),"取消".into())).blocking_show(){return Ok(false);}
+        let state=app.state::<AppState>();
+        lock(&state)?.clear().map_err(error)?;
+        Ok(true)
+    }).await.map_err(error)?
+}
