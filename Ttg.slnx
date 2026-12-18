@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Ttg.Core/Ttg.Core.csproj" />
+    <Project Path="src/Ttg.Data/Ttg.Data.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Ttg.Tests/Ttg.Tests.csproj" />
+  </Folder>
+</Solution>
