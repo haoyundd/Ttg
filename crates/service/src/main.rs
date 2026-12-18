@@ -1,4 +1,5 @@
 //! 服务以独立进程运行。没有通过身份校验且持续发送心跳的客户端就不启用 ETW。
+mod install;
 mod trace;
 mod traffic;
 
@@ -26,6 +27,13 @@ use windows_service::{
 static STOP: AtomicBool = AtomicBool::new(false);
 
 fn main() -> windows_service::Result<()> {
+    if let Some(action) = std::env::args().nth(1) {
+        if let Err(error) = install::manage(&action) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     service_dispatcher::start(SERVICE, dispatch)
 }
 define_windows_service!(dispatch, service_main);

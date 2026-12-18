@@ -20,6 +20,9 @@ use windows_sys::{
 };
 
 pub const SERVICE: &str = "TtgNetwork";
+#[cfg(test)]
+const PIPE: windows_sys::core::PCWSTR = w!("\\\\.\\pipe\\Ttg.Test.Transport.v3");
+#[cfg(not(test))]
 const PIPE: windows_sys::core::PCWSTR = w!("\\\\.\\pipe\\Ttg.Network.v3");
 
 pub struct Pipe(OwnedHandle);
@@ -91,7 +94,7 @@ impl Pipe {
         }
         let handle = process_handle(pid)?;
         let path = image_path(&handle).ok_or_else(|| anyhow::anyhow!("无法校验应用"))?;
-        let expected = std::env::current_exe()?.with_file_name("ttg.exe");
+        let expected = std::env::current_exe()?.with_file_name("TtgDesktop.exe");
         ensure!(
             path.canonicalize()? == expected.canonicalize()?,
             "客户端不属于此安装目录"
@@ -107,6 +110,10 @@ impl Pipe {
     /// 客户端验证管道服务端 PID 与系统服务管理器中的进程一致，防止本地冒充。
     pub fn connect() -> Result<Self> {
         let pid = service_pid().ok_or_else(|| anyhow::anyhow!("服务未安装或未运行"))?;
+        Self::open(pid)
+    }
+
+    fn open(pid: u32) -> Result<Self> {
         unsafe {
             let pipe = Self(owned(CreateFileW(
                 PIPE,
@@ -292,5 +299,49 @@ impl Client {
             "网络服务心跳已超时"
         );
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 使用独立测试管道核验真实 Windows ACL、读写权限、服务端身份和断开行为。
+    #[test]
+    fn windows_pipe_round_trip() -> Result<()> {
+        if session(std::process::id()) == Some(0) {
+            return Ok(());
+        }
+        let server = Pipe::listen()?;
+        assert!(!server.connected()?);
+        let client = Pipe::open(std::process::id())?;
+        assert!(server.connected()?);
+        assert!(
+            server.authenticate().is_err(),
+            "测试程序不能作为正式客户端获得系统统计"
+        );
+        let mut buf = [0; HEARTBEAT];
+        assert!(server.receive(&mut buf)?.is_none());
+        client.send(&request(&[7888, 1888]))?;
+        assert_eq!(ports(server.receive(&mut buf)?.unwrap())?, vec![7888, 1888]);
+        let record = Record {
+            pid: 38,
+            at: 46,
+            traffic: Default::default(),
+        };
+        let frame = Frame {
+            lost: 0,
+            rows: vec![record; LIMIT],
+        };
+        server.send(&frame.encode()?)?;
+        let mut result = vec![0; CAPACITY];
+        assert_eq!(Frame::decode(client.receive(&mut result)?.unwrap())?, frame);
+        drop(client);
+        assert!(server.receive(&mut buf).is_err());
+        drop(server);
+        let server = Pipe::listen()?;
+        assert!(!server.connected()?);
+        assert!(Pipe::open(0).is_err());
+        Ok(())
     }
 }
