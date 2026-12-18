@@ -22,3 +22,6 @@ tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-dialog = "2"
+
+[dev-dependencies]
+tempfile = "3"

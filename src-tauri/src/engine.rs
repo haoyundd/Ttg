@@ -343,3 +343,124 @@ impl Engine {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    /// 全部输入为测试样本。测试不启动真实采集，不写系统设置，不使用用户数据目录。
+    fn pending(engine: &mut Engine) {
+        engine.sampler.pending.activities.push(Activity {
+            start: 120,
+            end: 145,
+            window: Window::new(Some(true), Some(0), 5, "editor".into()),
+        });
+        engine.sampler.pending.minutes.insert(
+            120,
+            Minute {
+                bytes: Bytes { rx: 45, tx: 10 },
+                observed: 25,
+                device: 25,
+                ..Minute::default()
+            },
+        );
+    }
+
+    #[test]
+    fn first_run_waits_for_explicit_choice() -> Result<()> {
+        let root = tempdir()?;
+        let mut engine = Engine::open(root.path().join("v2"))?;
+        assert!(!engine.live().started);
+        assert!(!engine.live().recording);
+        assert!(engine.toggle().is_err());
+        assert!(engine.step().is_empty());
+        assert!(engine.sampler.pending.is_empty());
+        assert_eq!(engine.store.last_end()?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn close_flushes_once_and_reopens_paused() -> Result<()> {
+        let root = tempdir()?;
+        let folder = root.path().join("v2");
+        let mut engine = Engine::open(folder.clone())?;
+        engine.configure(Settings {
+            started: true,
+            paused: true,
+            ..Settings::default()
+        })?;
+        pending(&mut engine);
+        engine.stop()?;
+        engine.stop()?;
+        drop(engine);
+        let mut engine = Engine::open(folder)?;
+        assert!(engine.live().started);
+        assert_eq!(engine.live().network, "paused");
+        assert!(engine.step().is_empty());
+        assert_eq!(
+            engine.store.summary(Span { start: 0, end: 180 })?,
+            (25, Some(55))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn anonymize_removes_live_name_and_cached_icon() -> Result<()> {
+        let root = tempdir()?;
+        let mut engine = Engine::open(root.path().join("v2"))?;
+        pending(&mut engine);
+        engine.icons.insert("editor".into(), Some("test".into()));
+        engine.speeds.insert("editor".into(), Channels::default());
+        engine.last_alert = Some("editor".into());
+        let mut prefs = engine.prefs.clone();
+        prefs.rules.insert(
+            "editor".into(),
+            Rule {
+                hidden: true,
+                ..Rule::default()
+            },
+        );
+        engine.configure(prefs)?;
+        assert!(engine.live().apps.is_empty());
+        assert!(engine.live().last_alert.is_none());
+        assert!(engine.icons.is_empty());
+        assert_eq!(engine.store.last_end()?, 145);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_commit_keeps_pending_batch() -> Result<()> {
+        let root = tempdir()?;
+        let mut engine = Engine::open(root.path().join("v2"))?;
+        pending(&mut engine);
+        engine.sampler.pending.minutes.get_mut(&120).unwrap().device = 26;
+        assert!(engine.flush().is_err());
+        assert_eq!(engine.store.last_end()?, 0);
+        assert_eq!(engine.sampler.pending.activities.len(), 1);
+        engine.sampler.pending.minutes.get_mut(&120).unwrap().device = 25;
+        engine.flush()?;
+        assert_eq!(engine.store.last_end()?, 145);
+        assert!(engine.sampler.pending.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn clear_never_replays_a_previously_pending_batch() -> Result<()> {
+        let root = tempdir()?;
+        let mut engine = Engine::open(root.path().join("v2"))?;
+        pending(&mut engine);
+        engine.prefs.paused = false;
+        assert!(engine.clear().is_err());
+        engine.prefs.paused = true;
+        engine.clear()?;
+        engine.stop()?;
+        assert!(engine.sampler.pending.is_empty());
+        assert_eq!(engine.store.last_end()?, 0);
+        assert_eq!(
+            engine.store.summary(Span { start: 0, end: 180 })?,
+            (0, None)
+        );
+        Ok(())
+    }
+}
