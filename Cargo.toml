@@ -6,7 +6,6 @@ resolver = "2"
 version = "0.2.0"
 edition = "2024"
 
-
 [workspace.dependencies]
 ttg-core = { path = "crates/core" }
 ttg-storage = { path = "crates/storage" }
@@ -34,4 +33,3 @@ incremental = false
 [profile.release]
 strip = true
 codegen-units = 8
-

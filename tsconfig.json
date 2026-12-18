@@ -8,5 +8,5 @@
     "noFallthroughCasesInSwitch": true, "isolatedModules": true,
     "noEmit": true, "verbatimModuleSyntax": true
   },
-  "include": ["ui/**/*.ts", "ui/**/*.vue", "vite.config.ts"]
+  "include": ["ui/**/*.ts", "ui/**/*.vue", "vite.config.ts", "playwright.config.ts", "tests-ui/**/*.ts"]
 }
