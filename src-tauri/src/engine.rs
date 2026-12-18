@@ -23,6 +23,7 @@ pub struct Live {
     pub recording: bool,
     pub started: bool,
     pub network: &'static str,
+    pub network_error: Option<String>,
     pub display: Option<Presence>,
     pub error: Option<String>,
     pub rates: VecDeque<RatePoint>,
@@ -121,6 +122,7 @@ impl Engine {
             recording: self.running(),
             started: self.prefs.started,
             network,
+            network_error: self.client.diagnostic().map(str::to_owned),
             display: self.display,
             error: self.fault.clone(),
             rates: self.rates.clone(),
@@ -190,7 +192,13 @@ impl Engine {
         })
     }
 
+    /// 仅重试分应用服务时保留屏幕、硬件网卡基线和过去一分钟的曲线。
     pub fn retry(&mut self) -> Result<()> {
+        if self.running() {
+            self.client.reset();
+            self.speeds.clear();
+            return Ok(());
+        }
         self.disconnect();
         self.configure(self.prefs.clone())
     }

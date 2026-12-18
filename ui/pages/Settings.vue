@@ -106,7 +106,7 @@ function clear() {
           ><input v-model="draft.network" type="checkbox"
         /></label>
         <div v-if="live?.network === 'offline'" class="row wrap">
-          <p class="note">服务未连接。可重新运行安装包安装网络组件。</p>
+          <p class="note">{{ live.networkError || '服务未连接。可重新运行安装包安装网络组件。' }}</p>
           <button type="button" class="small" @click="retry">重试</button>
         </div>
         <p class="note">仅记录应用短名、时间和流量，不记录窗口标题、网址、键盘内容和网络正文。</p>

@@ -87,6 +87,7 @@ export interface Live {
   recording: boolean
   started: boolean
   network: 'disabled' | 'paused' | 'offline' | 'connecting' | 'live'
+  networkError: string | null
   display: Presence | null
   error: string | null
   rates: { at: number; bytes: Bytes | null }[]

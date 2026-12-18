@@ -109,8 +109,10 @@ impl Pipe {
 
     /// 客户端验证管道服务端 PID 与系统服务管理器中的进程一致，防止本地冒充。
     pub fn connect() -> Result<Self> {
-        let pid = service_pid().ok_or_else(|| anyhow::anyhow!("服务未安装或未运行"))?;
-        Self::open(pid)
+        let pid = service_pid()?;
+        Self::open(pid).map_err(|_| {
+            anyhow::anyhow!("TtgNetwork 正在运行，通信未就绪。请确认使用同一安装目录的桌面程序。")
+        })
     }
 
     fn open(pid: u32) -> Result<Self> {
@@ -210,16 +212,18 @@ impl Peer {
 }
 
 /// 不向普通应用授予控制系统服务的权限，只查询运行状态。
-fn service_pid() -> Option<u32> {
+fn service_pid() -> Result<u32> {
     unsafe {
         let mgr = OpenSCManagerW(null(), null(), SC_MANAGER_CONNECT);
-        if mgr.is_null() {
-            return None;
-        }
+        ensure!(
+            !mgr.is_null(),
+            "无法访问 Windows 服务管理器，请检查当前账户的服务查询权限。"
+        );
         let svc = OpenServiceW(mgr, w!("TtgNetwork"), SERVICE_QUERY_STATUS);
+        let error = GetLastError();
         CloseServiceHandle(mgr);
         if svc.is_null() {
-            return None;
+            return Err(service_error(error));
         }
         let mut status = SERVICE_STATUS_PROCESS::default();
         let mut needed = 0;
@@ -231,8 +235,21 @@ fn service_pid() -> Option<u32> {
             &mut needed,
         );
         CloseServiceHandle(svc);
-        (ok != 0 && status.dwCurrentState == SERVICE_RUNNING && status.dwProcessId != 0)
-            .then_some(status.dwProcessId)
+        ensure!(ok != 0, "无法查询 TtgNetwork 的运行状态。");
+        ensure!(
+            status.dwCurrentState == SERVICE_RUNNING && status.dwProcessId != 0,
+            "TtgNetwork 未在运行。请在 Windows 服务中启动它，或运行安装包修复。"
+        );
+        Ok(status.dwProcessId)
+    }
+}
+
+/// 确实未安装时才建议安装。没有服务查询权限与未安装是两种不同故障。
+fn service_error(code: WIN32_ERROR) -> anyhow::Error {
+    if code == ERROR_SERVICE_DOES_NOT_EXIST {
+        anyhow::anyhow!("未安装 TtgNetwork。请重新运行安装包，保留默认目录并启用分应用网络统计。")
+    } else {
+        anyhow::anyhow!("无法打开 TtgNetwork（Windows 错误 {code}），请检查服务权限。")
     }
 }
 
@@ -241,6 +258,7 @@ pub struct Client {
     pipe: Option<Pipe>,
     last: Option<Instant>,
     retry: Option<Instant>,
+    diagnostic: Option<String>,
     live: bool,
     buffer: Vec<u8>,
     ports: Vec<u16>,
@@ -250,6 +268,10 @@ impl Client {
     pub fn live(&self) -> bool {
         self.live
     }
+    pub fn diagnostic(&self) -> Option<&str> {
+        self.diagnostic.as_deref()
+    }
+
     pub fn waiting(&self) -> bool {
         self.pipe.is_some() && !self.live
     }
@@ -263,9 +285,13 @@ impl Client {
             return Frame::default();
         }
         match self.try_tick() {
-            Ok(frame) => frame,
-            Err(_) => {
+            Ok(frame) => {
+                self.diagnostic = None;
+                frame
+            }
+            Err(error) => {
                 self.reset();
+                self.diagnostic = Some(error.to_string());
                 self.retry = Some(Instant::now() + Duration::from_secs(10));
                 Frame::default()
             }
@@ -305,6 +331,17 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn service_unavailable_messages_are_actionable() {
+        assert!(
+            service_error(ERROR_SERVICE_DOES_NOT_EXIST)
+                .to_string()
+                .contains("未安装")
+        );
+        let denied = service_error(ERROR_ACCESS_DENIED).to_string();
+        assert!(denied.contains("权限") && !denied.contains("未安装"));
+    }
 
     /// 使用独立测试管道核验真实 Windows ACL、读写权限、服务端身份和断开行为。
     #[test]

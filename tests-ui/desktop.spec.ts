@@ -114,6 +114,10 @@ async function open(page: Page, mode: 'fresh' | 'history' | 'offline' | 'empty' 
               display: 'active',
               proxy: true,
               network: config.prefs.paused ? 'paused' : mode === 'offline' ? 'offline' : 'live',
+              networkError:
+                mode === 'offline'
+                  ? '未安装 TtgNetwork。请重新运行安装包，保留默认目录并启用分应用网络统计。'
+                  : null,
               error: null,
               apps: empty ? {} : { chrome: channels(8 * MiB) },
               rates: empty || config.prefs.paused ? [] : rates,
@@ -252,6 +256,7 @@ test('服务未连接仍显示整机用量', async ({ page }) => {
   await go(page, 2)
   await expect(page.getByText('重新连接')).toBeVisible()
   await expect(page.getByText(/分应用覆盖 0%/)).toBeVisible()
+  await expect(page.getByText(/未安装 TtgNetwork/)).toBeVisible()
   await expect(page.getByText('8.63 GiB', { exact: true }).first()).toBeVisible()
   await page.screenshot({ path: 'artifacts/preview/offline.png' })
 })

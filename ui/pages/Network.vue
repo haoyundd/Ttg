@@ -67,7 +67,8 @@ const missing = computed(() => (coverage.value ? coverage.value.observed - cover
         <Settings2 />采集设置
       </button>
       <small v-if="live?.network === 'offline'" class="basis"
-        >仅提供整机统计。请检查 TtgNetwork 服务，或重新运行安装包并选择安装分应用网络服务。</small
+        >{{ live.networkError || '请检查 TtgNetwork 服务和安装目录。' }} 每 10
+        秒自动重试，整机统计继续运行。</small
       >
     </div>
     <PanelBox title="流量额度" caption="BUDGET" :icon="Gauge">
