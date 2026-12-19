@@ -2,10 +2,22 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
+// 对安装器及解包后的两个程序检查 UTF-8 / UTF-16 路径，不能只查压缩后的安装包。
+function checkLocalPaths(bytes, name) {
+  for (const dir of [process.env.USERPROFILE, process.cwd()].filter(Boolean)) {
+    for (const path of [dir, dir.replaceAll('\\', '/')]) {
+      for (const encoding of ['utf8', 'utf16le']) {
+        assert.ok(!bytes.includes(Buffer.from(path, encoding)), name + ' 包含本机构建路径，禁止发布')
+      }
+    }
+  }
+}
 const stage = process.argv[2]
+checkLocalPaths(readFileSync(process.argv[3]), 'NSIS')
 for (const name of ['TtgDesktop.exe', 'ttg-network.exe']) {
   const original = readFileSync(join('target', 'release', name))
   const extracted = readFileSync(join(stage, name))
+  checkLocalPaths(extracted, name)
   assert.equal(original.toString('ascii', 0, 2), 'MZ')
   assert.equal(original.readUInt16LE(original.readUInt32LE(0x3c) + 4), 0x8664)
   if (name === 'TtgDesktop.exe') {

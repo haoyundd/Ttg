@@ -6,6 +6,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $priorPath = $env:Path
+$priorFlags = $env:CARGO_ENCODED_RUSTFLAGS
 Push-Location -LiteralPath $root
 try {
     # 支持只安装到用户目录、尚未修改系统 PATH 的 rustup。
@@ -32,6 +33,12 @@ try {
     if ($Package) {
         # 服务镜像单独构建，NSIS 把它放入主程序所在目录。这个流程不会安装服务。
         & (Join-Path $PSScriptRoot 'Prepare-Installer.ps1')
+        # 即便剥离符号，Rust 的 panic 位置仍会保留依赖源码路径。只对发布构建匿名化，兼容含空格的 Windows 路径。
+        $flags = @()
+        if ($priorFlags) { $flags = @($priorFlags) }
+        elseif ($env:RUSTFLAGS) { $flags = @($env:RUSTFLAGS.Trim() -split '\s+') }
+        $maps = @("--remap-path-prefix=$env:USERPROFILE=/build/home", "--remap-path-prefix=$root=/build/ttg")
+        $env:CARGO_ENCODED_RUSTFLAGS = (@($flags) + $maps) -join [char]31
         # 独立服务静态链接 MSVC 运行库，避免没有安装 VC++ 可再发行组件的机器无法启动服务。
         cargo.exe rustc --locked -p ttg-network --bin ttg-network --release -- -C target-feature=+crt-static
         pnpm.cmd exec tauri build --ci --config src-tauri/installer.json --bundles nsis -- --locked
@@ -44,7 +51,7 @@ try {
         $stage = Join-Path $root ('artifacts\checks\' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $stage | Out-Null
         & $sevenZip e $installer "-o$stage" TtgDesktop.exe ttg-network.exe -y
-        node.exe eng/check-package.mjs $stage
+        node.exe eng/check-package.mjs $stage $installer
         & (Join-Path $PSScriptRoot 'Test-Upgrade.ps1') -Stage $stage
         $destination = Join-Path $root "artifacts\$version"
         New-Item -ItemType Directory -Path $destination -Force | Out-Null
@@ -64,4 +71,5 @@ try {
 } finally {
     Pop-Location
     $env:Path = $priorPath
+    $env:CARGO_ENCODED_RUSTFLAGS = $priorFlags
 }
