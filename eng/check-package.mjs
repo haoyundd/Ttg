@@ -36,7 +36,7 @@ for (const [section, hook] of [
 ]) {
   const begin = nsis.indexOf(section)
   const body = nsis.slice(begin, nsis.indexOf('SectionEnd', begin))
-  const before = body.indexOf('!insertmacro CheckIfAppIsRunning')
+  const before = body.indexOf('!insertmacro TtgRequireClosed')
   assert.ok(
     begin >= 0 && before >= 0 && before < body.indexOf('!insertmacro NSIS_HOOK_' + hook),
     '停用服务前必须先确认退出桌面端',
@@ -47,4 +47,23 @@ assert.ok(
     hooks.includes('StrCmp $UpdateMode 1 ttg_keep_start'),
   '卸载时缺少登录项归属或升级检查',
 )
-console.log('NSIS hooks verified')
+const upgrade = readFileSync(join('src-tauri', 'windows', 'upgrade.nsh'), 'utf8')
+const init = nsis.slice(nsis.indexOf('Function .onInit'), nsis.indexOf('!include "webview2.nsh"'))
+assert.ok(
+  init.indexOf('Call RestorePreviousInstallLocation') >= 0 &&
+    init.indexOf('Call TtgDetectExisting') > init.indexOf('Call RestorePreviousInstallLocation') &&
+    nsis.includes('!insertmacro TtgMaintenancePages') &&
+    nsis.includes('!define MUI_PAGE_CUSTOMFUNCTION_PRE TtgDirectoryPage') &&
+    nsis.includes('!define ALLOWDOWNGRADES "false"') &&
+    hooks.includes('windows\\upgrade.nsh'),
+  '必须先恢复安装目录，再核对产品和版本',
+)
+assert.ok(
+  !nsis.includes('Page custom PageReinstall') &&
+    !nsis.includes('!insertmacro CheckIfAppIsRunning') &&
+    !upgrade.includes('RmShutdown') &&
+    !upgrade.includes('ExecWait') &&
+    !nsis.includes('!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ConfirmShow'),
+  '安装器不能先卸载、强制结束桌面端或错误提示清理历史数据',
+)
+console.log('NSIS hooks and upgrade guards verified')

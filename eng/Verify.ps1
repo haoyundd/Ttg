@@ -42,6 +42,7 @@ try {
         New-Item -ItemType Directory -Path $stage | Out-Null
         & $sevenZip e $installer "-o$stage" TtgDesktop.exe ttg-network.exe -y
         node.exe eng/check-package.mjs $stage
+        & (Join-Path $PSScriptRoot 'Test-Upgrade.ps1') -Stage $stage
         $destination = Join-Path $root "artifacts\$version"
         New-Item -ItemType Directory -Path $destination -Force | Out-Null
         Copy-Item -LiteralPath $installer -Destination $destination

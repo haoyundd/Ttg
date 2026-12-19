@@ -1,5 +1,8 @@
+!include "${TAURIDIR}\windows\upgrade.nsh"
+
 ; 服务二进制只能放在管理员保护的安装目录，静默全新安装默认不注册服务。
 Var TtgUpgradeNetwork
+Var TtgWelcome
 
 !macro NSIS_HOOK_PREINSTALL
   StrCpy $TtgUpgradeNetwork 0
@@ -27,6 +30,8 @@ ttg_pre_done:
   ClearErrors
   ${GetOptions} $InstallerArgs "/TtgNetwork" $0
   IfErrors 0 ttg_install_network
+  ; 升级保留之前未安装服务的选择。同版本修复时允许重新选择。
+  StrCmp $TtgAction "upgrade" ttg_done
   IfSilent ttg_done
   StrCmp $PassiveMode 1 ttg_done
   MessageBox MB_YESNO|MB_ICONQUESTION "是否启用分应用网络统计？$\r$\n$\r$\n将安装并自动启动 TtgNetwork 服务。仅在你开始记录并打开此功能时采集，不保存访问地址和通信内容。$\r$\n$\r$\n选“否”可继续使用时间和整机流量统计。" /SD IDNO IDYES ttg_install_network
@@ -38,6 +43,7 @@ ttg_install_network:
   MessageBox MB_ICONEXCLAMATION "网络服务未能启动。Ttg 仍可统计屏幕时间和整机流量，请检查权限后重新运行安装包。" /SD IDOK
   Goto ttg_done
 ttg_other_directory:
+  StrCmp $TtgAction "upgrade" ttg_done
   MessageBox MB_ICONINFORMATION "仅默认的 Program Files\Ttg 目录支持分应用网络服务。当前安装可使用时间和整机流量统计。" /SD IDOK
 ttg_done:
 !macroend
