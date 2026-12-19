@@ -47,7 +47,7 @@ function preview() {
     /></label>
     <div v-if="cfg?.canImport" class="legacy row">
       <ArchiveRestore /><span
-        >发现旧版记录<small>可在开始前导入一次，原库保持不变。请先退出旧版。</small></span
+        >发现旧版记录 · 0.1.x<small>可在开始前导入一次，原库保持不变。请先退出旧版。</small></span
       ><span class="spacer" /><button :disabled="busy" @click="adopt">导入旧记录</button>
     </div>
     <div v-else-if="welcome.imported" class="row legacy"><Database />历史记录与设置已校验并导入。</div>

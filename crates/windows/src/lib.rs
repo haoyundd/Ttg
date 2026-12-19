@@ -5,6 +5,7 @@ mod icons;
 pub mod pipe;
 pub mod protocol;
 mod proxy;
+pub mod release;
 pub mod startup;
 pub use desktop::*;
 pub use icons::app_icon;

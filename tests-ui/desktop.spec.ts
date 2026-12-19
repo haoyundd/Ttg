@@ -1,5 +1,8 @@
 import { test, expect, type Page } from '@playwright/test'
+import manifest from '../package.json' with { type: 'json' }
 import type { Settings, Query, WebSettings, WebStat } from '../ui/models'
+
+const { version } = manifest
 
 // 测试数据只注入 Playwright 页面的 IPC 边界，不参与生产构建，也不访问真实历史。
 async function open(
@@ -15,7 +18,9 @@ async function open(
     | 'unknownInput'
     | 'restricted' = 'history',
 ) {
-  await page.addInitScript((mode) => {
+  const sample = [mode, version]
+  await page.addInitScript((fixture) => {
+    const [mode, version] = fixture
     const webSample = mode === 'webHistory' || mode === 'webDuplicates'
     const empty = mode === 'empty' || mode === 'fresh'
     const start = Date.parse('2026-12-18T00:00:00+08:00') / 1000
@@ -42,7 +47,8 @@ async function open(
       },
     ])
     const config = {
-      version: '0.3.0',
+      version,
+      hasUpgradeBackup: mode === 'history',
       canImport: mode === 'fresh',
       autostart: mode !== 'restricted',
       startupUnavailable: mode === 'restricted',
@@ -248,13 +254,18 @@ async function open(
             config.canImport = false
             return
           }
+          if (command === 'open_releases' || command === 'open_upgrade_backups') {
+            if (Object.keys(args ?? {}).length) throw new Error('不可由前端指定路径')
+            document.documentElement.dataset.openTarget = command
+            return
+          }
           if (command === 'save_file' || command === 'clear_history') return true
           if (command === 'retry') return
           throw new Error('未预期的命令 ' + command)
         },
       },
     })
-  }, mode)
+  }, sample)
   await page.goto('/')
   await expect(page.getByRole('heading', { name: '使用概览' })).toBeVisible()
   await expect(page.locator('.metric').first()).toBeVisible()
@@ -266,6 +277,26 @@ async function go(page: Page, i: number) {
   await page.locator('nav').getByRole('button', { name: pages[i], exact: true }).click()
   await expect(page.locator('h1')).toHaveText(titles[i])
 }
+test('检查新版和查看备份只响应点击，不改动正在编辑的偏好', async ({ page }) => {
+  await open(page)
+  await go(page, 5)
+  await expect(page.locator('.save-bar')).toContainText('Ttg v' + version)
+  await expect(page.getByRole('button', { name: '查看新版' })).toBeInViewport()
+  await expect(page.locator('html')).not.toHaveAttribute('data-open-target')
+  const idle = page.getByRole('spinbutton', { name: /空闲判定/ })
+  await idle.fill('23')
+  await page.getByRole('button', { name: '查看新版' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-open-target', 'open_releases')
+  await page.getByRole('button', { name: '打开目录' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-open-target', 'open_upgrade_backups')
+  await expect(idle).toHaveValue('23')
+})
+test('没有升级快照时不显示无效的备份入口', async ({ page }) => {
+  await open(page, 'empty')
+  await go(page, 5)
+  await expect(page.getByRole('button', { name: '打开目录' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '查看新版' })).toBeEnabled()
+})
 test('七页可用，宽度不溢出', async ({ page }) => {
   const failures: string[] = []
   page.on('pageerror', (e) => failures.push(e.message))

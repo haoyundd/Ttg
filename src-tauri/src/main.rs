@@ -92,6 +92,8 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             commands::config,
+            commands::open_releases,
+            commands::open_upgrade_backups,
             commands::live,
             commands::report,
             commands::configure,

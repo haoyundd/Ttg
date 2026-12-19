@@ -44,6 +44,7 @@ export interface Config {
   prefs: Settings
   autostart: boolean
   canImport: boolean
+  hasUpgradeBackup: boolean
   startupBlocked: boolean
   startupUnavailable: boolean
   version: string

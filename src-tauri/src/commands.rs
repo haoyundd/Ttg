@@ -29,6 +29,7 @@ pub struct Config {
     prefs: Settings,
     autostart: bool,
     can_import: bool,
+    has_upgrade_backup: bool,
     startup_blocked: bool,
     startup_unavailable: bool,
     version: &'static str,
@@ -46,10 +47,24 @@ pub fn config(state: State<'_, AppState>) -> Response<Config> {
         prefs: s.prefs.clone(),
         autostart,
         can_import,
+        has_upgrade_backup: s.folder.join(ttg_storage::BACKUP_DIR).is_dir(),
         startup_blocked: startup::blocked(),
         startup_unavailable,
         version: env!("CARGO_PKG_VERSION"),
     })
+}
+
+/// 只在用户点击时打开固定的公开发布页，不在启动时联网。
+#[tauri::command]
+pub fn open_releases() -> Response<()> {
+    ttg_windows::release::releases().map_err(error)
+}
+
+/// 目录始终从后台当前账户的数据位置生成。调用系统外壳前释放采样锁。
+#[tauri::command]
+pub fn open_upgrade_backups(state: State<'_, AppState>) -> Response<()> {
+    let folder = lock(&state)?.folder.join(ttg_storage::BACKUP_DIR);
+    ttg_windows::release::backups(&folder).map_err(error)
 }
 
 #[tauri::command]
@@ -287,7 +302,7 @@ pub async fn clear_web(app: AppHandle, host: Option<String>) -> Response<bool> {
 pub async fn clear_history(app: AppHandle) -> Response<bool> {
     tauri::async_runtime::spawn_blocking(move || {
         let approved = app.dialog()
-            .message("将永久清除新版的应用、网站、流量和提醒历史，保留设置。建议先备份，旧版数据不会被修改。")
+            .message("将永久清除当前数据库的应用、网站、流量和提醒历史。设置、独立备份和 0.1.x 原库将保留。")
             .title("清空全部历史？")
             .kind(MessageDialogKind::Warning)
             .buttons(MessageDialogButtons::OkCancelCustom("永久清除".into(), "取消".into()))

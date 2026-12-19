@@ -1,7 +1,18 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import { Settings2, ShieldCheck, Bell, Database, Save, Trash2, Download, Eye } from 'lucide-vue-next'
+import {
+  Settings2,
+  ShieldCheck,
+  Bell,
+  Database,
+  Save,
+  Trash2,
+  Download,
+  Eye,
+  FolderOpen,
+  ExternalLink,
+} from 'lucide-vue-next'
 import PanelBox from '../components/PanelBox.vue'
 import WebOptions from '../components/WebOptions.vue'
 import { webModes } from '../web'
@@ -47,6 +58,10 @@ async function submit() {
 function reset() {
   draft.value = structuredClone(prefs.value!)
   start.value = cfg.value!.autostart
+}
+// 只允许两个固定入口，网址和本地目录均由 Rust 决定。
+function openLocation(command: 'open_releases' | 'open_upgrade_backups') {
+  void action(() => invoke(command))
 }
 function clear() {
   void action(() => invoke('clear_history'), '历史记录已清空')
@@ -151,11 +166,35 @@ function clear() {
             <Trash2 />清空
           </button>
         </div>
-        <p class="note">新版与旧版数据库分开保存。卸载程序会保留你的本地数据。</p>
+        <div v-if="cfg?.hasUpgradeBackup" class="control">
+          <span>升级前备份<small>清空历史和卸载都不会删除备份</small></span>
+          <button
+            type="button"
+            class="small"
+            :disabled="busy"
+            @click="openLocation('open_upgrade_backups')"
+          >
+            <FolderOpen />打开目录
+          </button>
+        </div>
+        <p class="note">
+          从托盘退出后可直接安装新版。自 0.2.0 起，同一台电脑的同一 Windows
+          账户会沿用数据和设置。格式升级前自动备份，不跨设备同步。
+        </p>
       </PanelBox>
     </div>
     <div class="save-bar raised row">
-      <span class="muted">Ttg v{{ cfg?.version }} · 本地模式</span><span class="spacer" />
+      <span class="muted">Ttg v{{ cfg?.version }} · 本地模式</span>
+      <button
+        type="button"
+        class="small"
+        title="在浏览器中查看 GitHub 最新发布"
+        :disabled="busy"
+        @click="openLocation('open_releases')"
+      >
+        <ExternalLink />查看新版
+      </button>
+      <span class="spacer" />
       <button type="button" :disabled="busy" @click="reset">撤销修改</button>
       <button type="submit" class="primary" :disabled="busy"><Save />保存设置</button>
     </div>

@@ -65,7 +65,7 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// 新旧数据库始终隔离，仅在引导中用户主动选择后才读取旧库。
+    /// 0.2.0 起沿用同一数据库。仅在引导中用户主动选择后才读取独立的 0.1.x 旧库。
     pub fn open(folder: PathBuf) -> Result<Self> {
         std::fs::create_dir_all(&folder)?;
         let store = Store::open(&folder.join("usage.db"))?;

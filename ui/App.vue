@@ -108,7 +108,7 @@ onBeforeUnmount(() => {
     <header class="titlebar" data-tauri-drag-region>
       <div class="brand" data-tauri-drag-region>
         <img src="/ttg.svg" alt="" width="28" height="28" /><b>TTG</b> 使用统计
-        <span class="version">v{{ cfg?.version ?? '0.3.0' }}</span>
+        <span v-if="cfg" class="version">v{{ cfg.version }}</span>
       </div>
       <span class="spacer" data-tauri-drag-region />
       <button class="quick-search" title="搜索应用 (Ctrl + K)" @click="focusSearch">
