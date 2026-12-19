@@ -25,6 +25,10 @@ for (const name of ['TtgDesktop.exe', 'ttg-network.exe']) {
 // 同时检查实际交给 makensis 的脚本。上游模板或配置发生回退时，不能交付残缺的包。
 const nsis = readFileSync(join('target', 'release', 'nsis', 'x64', 'installer.nsi'), 'utf8')
 const hooks = readFileSync(join('src-tauri', 'windows', 'hooks.nsh'), 'utf8')
+const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
+assert.ok(nsis.includes('!define VERSION "' + version + '"'), '安装器版本与程序不一致')
+assert.ok(nsis.includes('!define MAINBINARYNAME "TtgDesktop"'), '桌面程序文件名已经改变')
+assert.ok(nsis.includes('!define INSTALLMODE "perMachine"'), '安装范围已经改变')
 assert.ok(nsis.includes('windows\\hooks.nsh"'), '没有加载服务安装钩子')
 assert.ok(
   !nsis.includes('DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run"'),

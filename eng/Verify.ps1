@@ -15,6 +15,9 @@ try {
     if (-not $IsWindows -or -not [Environment]::Is64BitOperatingSystem) {
         throw '请在 Windows x64 检查桌面应用'
     }
+    node.exe eng/check-version.mjs
+    $revision = git rev-parse --verify HEAD
+    $clean = -not (git status --porcelain)
     $cache = Join-Path $root 'artifacts\pnpm-store'
     pnpm.cmd install --frozen-lockfile --store-dir $cache
     if ($InstallBrowser) {
@@ -49,6 +52,13 @@ try {
         $hash = (Get-FileHash -LiteralPath (Join-Path $destination $name) -Algorithm SHA256).Hash
         if ($hash -ne (Get-FileHash -LiteralPath $installer).Hash) { throw '交付文件校验失败' }
         "$hash  $name" | Set-Content -LiteralPath (Join-Path $destination "$name.sha256") -Encoding ascii
+        # 只有来自同一干净提交的全流程验收产物才可交付，避免把旧的可执行文件挂到新标签下。
+        $verified = $clean -and $revision -eq (git rev-parse HEAD) -and -not (git status --porcelain)
+        $record = [ordered]@{
+            version = $version; commit = $revision; verified = [bool]$verified
+            name = $name; sha256 = $hash; bytes = (Get-Item -LiteralPath $installer).Length
+        }
+        $record | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $destination 'build.json') -Encoding utf8NoBOM
         Write-Output "已校验 $name  SHA-256 $hash"
     }
 } finally {
