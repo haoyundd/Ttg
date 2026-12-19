@@ -1,12 +1,14 @@
 //! 单用户 SQLite 记录库。只在 Rust 后台打开，统计、设置和提醒分别使用短事务。
 mod quota;
 mod transfer;
+mod upgrade;
 mod web;
 use anyhow::{Result, ensure};
 pub use quota::Budget;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{path::Path, time::Duration};
 use ttg_core::*;
+pub use upgrade::BACKUP_DIR;
 pub use web::WebStat;
 
 const SCHEMA: &str = include_str!("schema.sql");
@@ -22,7 +24,7 @@ impl Store {
         db.busy_timeout(Duration::from_secs(3))?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         ensure!(
-            matches!(version, 0 | 3 | 4),
+            matches!(version, 0 | 3 | upgrade::CURRENT),
             "不兼容的数据库版本 {version}，原文件保持不变"
         );
         if version == 0 {
@@ -31,8 +33,8 @@ impl Store {
             ensure!(count == 0, "数据文件不是空库，拒绝初始化");
             db.execute_batch(SCHEMA)?;
         }
-        if version != 4 {
-            web::upgrade(&mut db)?;
+        if version != upgrade::CURRENT {
+            upgrade::to_current(&mut db, path, version == 0)?;
         }
         db.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;",

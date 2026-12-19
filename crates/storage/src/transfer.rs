@@ -4,7 +4,7 @@ use rusqlite::{OpenFlags, backup::Backup};
 use std::fs::OpenOptions;
 
 /// 从在线备份而非复制 .db 文件读取，包含 WAL 内尚未合并的已提交记录。
-fn snapshot(from: &Connection, to: &mut Connection) -> Result<()> {
+pub(super) fn snapshot(from: &Connection, to: &mut Connection) -> Result<()> {
     Backup::new(from, to)?.run_to_completion(128, Duration::from_millis(2), None)?;
     to.execute_batch("PRAGMA trusted_schema=OFF")?;
     let check: String = to.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;

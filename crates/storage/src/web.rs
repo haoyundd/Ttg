@@ -18,17 +18,13 @@ pub struct WebStat {
 }
 
 /// 旧数据库没有网页授权。即使偏好 JSON 含有同名字段，也不能在升级时自动开启。
-pub(super) fn upgrade(db: &mut Connection) -> Result<()> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    if tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 3 {
-        let mut prefs = read_settings(&tx)?;
-        tx.execute_batch(include_str!("web.sql"))?;
-        if prefs.web != WebSettings::default() {
-            prefs.web = WebSettings::default();
-            write_settings(&tx, &prefs)?;
-        }
+pub(super) fn upgrade(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+    let mut prefs = read_settings(tx)?;
+    tx.execute_batch(include_str!("web.sql"))?;
+    if prefs.web != WebSettings::default() {
+        prefs.web = WebSettings::default();
+        write_settings(tx, &prefs)?;
     }
-    tx.commit()?;
     Ok(())
 }
 
