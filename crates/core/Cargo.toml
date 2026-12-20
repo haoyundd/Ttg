@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 chrono.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 anyhow.workspace = true
 url = "2"
 sha2 = "0.11"

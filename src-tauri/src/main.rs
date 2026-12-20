@@ -3,6 +3,7 @@
 mod commands;
 mod engine;
 mod shell;
+mod updates;
 #[cfg(all(test, feature = "custom-protocol"))]
 mod webview_test;
 
@@ -93,6 +94,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::config,
             commands::open_releases,
+            commands::choose_updates,
+            commands::acknowledge_update,
+            commands::open_version,
             commands::open_upgrade_backups,
             commands::live,
             commands::report,
@@ -132,6 +136,7 @@ fn main() {
             app.manage(Mutex::new(engine));
             shell::tray(app.handle())?;
             start_sampler(app.handle().clone());
+            updates::start(app.handle().clone());
             if show {
                 shell::open(app.handle())?;
             }

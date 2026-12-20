@@ -38,10 +38,12 @@ pub struct Live {
     pub today: String,
     pub now: i64,
     pub last_alert: Option<String>,
+    pub updates: crate::updates::Status,
 }
 
 pub struct Engine {
     pub store: Store,
+    pub updates: crate::updates::Checks,
     pub folder: PathBuf,
     pub prefs: Settings,
     pub legacy: PathBuf,
@@ -73,6 +75,7 @@ impl Engine {
         let web_salt = store.web_salt()?;
         let legacy = folder.parent().unwrap_or(&folder).join("usage.db");
         let mut engine = Self {
+            updates: crate::updates::Checks::load(&store),
             store,
             prefs,
             folder,
@@ -154,6 +157,7 @@ impl Engine {
             today: today(self.prefs.day_start).to_string(),
             now: Local::now().timestamp(),
             last_alert: self.last_alert.clone(),
+            updates: self.updates.status(&self.prefs),
         }
     }
 
@@ -204,6 +208,7 @@ impl Engine {
             || settings.idle_minutes != self.prefs.idle_minutes
             || self.fault.is_some();
         self.store.save_settings(&settings)?;
+        self.updates.apply(&settings);
         if reset {
             self.disconnect();
         } else if self.prefs.web != settings.web {

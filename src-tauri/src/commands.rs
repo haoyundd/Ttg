@@ -54,10 +54,31 @@ pub fn config(state: State<'_, AppState>) -> Response<Config> {
     })
 }
 
-/// 只在用户点击时打开固定的公开发布页，不在启动时联网。
+/// 主动查看始终可用，无须授权自动检查。
 #[tauri::command]
 pub fn open_releases() -> Response<()> {
     ttg_windows::release::releases().map_err(error)
+}
+
+/// 升级后的首次选择只写更新偏好，不修改暂停状态、采样器或 Windows 自启项。
+#[tauri::command]
+pub fn choose_updates(state: State<'_, AppState>, enabled: bool) -> Response<()> {
+    lock(&state)?.choose_updates(enabled).map_err(error)
+}
+
+/// 窗口确认已显示后再记为已读，避免托盘时丢掉提醒。
+#[tauri::command]
+pub fn acknowledge_update(state: State<'_, AppState>, version: String) -> Response<()> {
+    lock(&state)?.acknowledge_update(&version).map_err(error)
+}
+
+/// 只接收经过后端核验的版本号。打开外部浏览器时不占用采样锁。
+#[tauri::command]
+pub fn open_version(state: State<'_, AppState>, version: String) -> Response<()> {
+    if !lock(&state)?.updates.announced(&version) {
+        return Err("版本提醒已变化，请从设置查看新版".into());
+    }
+    ttg_windows::release::version(&version).map_err(error)
 }
 
 /// 目录始终从后台当前账户的数据位置生成。调用系统外壳前释放采样锁。
@@ -156,10 +177,12 @@ pub fn configure(
     state: State<'_, AppState>,
     mut prefs: Settings,
     autostart: Option<bool>,
+    auto_updates: Option<bool>,
 ) -> Response<()> {
     let mut s = lock(&state)?;
     // 常规设置、首次开始与应用改名都不具有修改网页授权的语义。
     prefs.web = s.prefs.web.clone();
+    prefs.auto_updates = update_choice(&s.prefs, auto_updates);
     prefs.validate().map_err(error)?;
     if !prefs.started {
         return Err("请先完成首次设置".into());
@@ -186,6 +209,15 @@ pub fn configure(
         return Err(error(e));
     }
     Ok(())
+}
+
+/// 隐私开关需要单独的显式参数。普通规则保存即使携带早先的偏好快照也不能恢复联网。
+fn update_choice(current: &Settings, choice: Option<bool>) -> Option<bool> {
+    if current.started {
+        choice.or(current.auto_updates)
+    } else {
+        Some(choice.unwrap_or(false))
+    }
 }
 
 /// 网站授权只能由单独的设置对话框提交，不读写系统启动项。
@@ -348,6 +380,20 @@ mod tests {
     use super::*;
     use ttg_core::{Adapters, Presence, Sample, WebMode, WebPage, Window};
 
+    #[test]
+    fn only_explicit_update_choices_override_saved_preferences() {
+        let mut prefs = Settings::default();
+        assert_eq!(update_choice(&prefs, None), Some(false));
+        assert_eq!(update_choice(&prefs, Some(true)), Some(true));
+        prefs.started = true;
+        assert_eq!(update_choice(&prefs, None), None);
+        prefs.auto_updates = Some(false);
+        assert_eq!(update_choice(&prefs, None), Some(false));
+        assert_eq!(update_choice(&prefs, Some(true)), Some(true));
+        prefs.auto_updates = Some(true);
+        assert_eq!(update_choice(&prefs, Some(false)), Some(false));
+        assert_eq!(update_choice(&prefs, None), Some(true));
+    }
     /// 只向临时库提供构造样本，不获取真实前台窗口、系统自启或采集互斥量。
     #[test]
     fn web_report_is_opt_in_and_erased_history_cannot_reappear() -> Result<()> {

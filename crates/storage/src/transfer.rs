@@ -48,6 +48,7 @@ impl Store {
         let mut prefs = read_settings(&db)?;
         // 导入本身不代表同意记录，新版引导还应明确确认自启和服务选项。
         prefs.web = WebSettings::default();
+        prefs.auto_updates = None;
         prefs.started = false;
         prefs.paused = true;
         let tx = self.db.transaction()?;

@@ -1,6 +1,7 @@
 //! 单用户 SQLite 记录库。只在 Rust 后台打开，统计、设置和提醒分别使用短事务。
 mod quota;
 mod transfer;
+mod update_log;
 mod upgrade;
 mod web;
 use anyhow::{Result, ensure};
@@ -69,6 +70,9 @@ impl Store {
         prefs.validate()?;
         let previous = self.settings()?;
         let tx = self.db.transaction()?;
+        if previous.auto_updates == Some(true) && prefs.auto_updates != Some(true) {
+            update_log::discard_pending(&tx)?;
+        }
         for (app, rule) in &prefs.rules {
             if rule.hidden && !previous.rules.get(app).is_some_and(|r| r.hidden) {
                 anonymize(&tx, app)?;

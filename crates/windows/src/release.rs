@@ -30,6 +30,11 @@ pub fn releases() -> Result<()> {
     open(OsStr::new(RELEASES))
 }
 
+/// 从内核校验过的纯数字版本构造固定仓库页面，不允许传入任意 URL。
+pub fn version(version: &str) -> Result<()> {
+    open(OsStr::new(&ttg_core::updates::release_url(version)?))
+}
+
 /// 防止备份目录被替换为同名程序后意外执行该文件。
 pub fn backups(folder: &Path) -> Result<()> {
     ensure!(folder.is_dir(), "没有找到升级备份目录");

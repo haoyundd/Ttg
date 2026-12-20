@@ -1,6 +1,7 @@
 //! 共享统计口径。时间一律使用 UTC 秒和左闭右开区间，流量一律使用字节。
 mod report;
 mod sample;
+pub mod updates;
 mod web;
 pub use report::*;
 pub use sample::*;
@@ -62,6 +63,8 @@ pub struct Settings {
     pub daily_mib: i64,
     pub monthly_mib: i64,
     pub network: bool,
+    /// 旧库没有该字段时保留未选择状态，绝不能从网站或流量权限推断联网意愿。
+    pub auto_updates: Option<bool>,
     pub web: WebSettings,
     #[serde(alias = "Rules")]
     pub rules: BTreeMap<String, Rule>,
@@ -79,6 +82,7 @@ impl Default for Settings {
             daily_mib: 0,
             monthly_mib: 0,
             network: true,
+            auto_updates: None,
             web: WebSettings::default(),
             rules: BTreeMap::new(),
         }

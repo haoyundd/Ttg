@@ -66,7 +66,7 @@ fn legacy(dir: &TempDir, v: u8) -> Connection {
     CREATE TABLE network(at,rx,tx,observed,device,perapp,lost);
     CREATE TABLE flow(at,app,context,rx,tx);
     CREATE TABLE preferences(id,json);
-    INSERT INTO preferences VALUES(1,'{{"HasStarted":true,"Paused":false,"IdleMinutes":8,"Rules":{{"demo":{{"Label":"演示","Category":"学习","Hidden":false}}}}}}');
+    INSERT INTO preferences VALUES(1,'{{"HasStarted":true,"Paused":false,"autoUpdates":true,"IdleMinutes":8,"Rules":{{"demo":{{"Label":"演示","Category":"学习","Hidden":false}}}}}}');
     INSERT INTO activity VALUES({0},{1},1,'demo');
     INSERT INTO network VALUES({0},123,15,60,60,60,0);
     INSERT INTO flow VALUES({0},'demo',0,34,12);
@@ -217,6 +217,7 @@ fn import_v1_no_proxy() {
     let (d, mut s) = setup();
     let _old = legacy(&d, 1);
     let p = s.import(&d.path().join("old.db")).unwrap();
+    assert_eq!(p.auto_updates, None);
     assert_eq!(p.idle_minutes, 8);
     assert_eq!(p.rules["demo"].label, "演示");
     assert!(!p.started);
