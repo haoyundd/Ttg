@@ -10,7 +10,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, sleep},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use ttg_core::{
     Adapters, Presence, Sample, Sampler, Settings, Span, WebMode, WebPage, WebSettings, Window,
@@ -98,7 +98,7 @@ fn owned_window(pid: u32) -> Option<HWND> {
 }
 
 /// 将实际识别结果放进确定的计时时钟，验证相同域名不同路径在落盘后仍可分别查到。
-fn verify_timing(prefs: &Settings, app: &str, pages: Vec<WebPage>, mut store: Store) {
+fn verify_timing(prefs: &Settings, app: &str, pages: Vec<WebPage>, store: &mut Store) {
     let mut sampler = Sampler::default();
     let mut second = 0;
     for page in pages {
@@ -144,9 +144,113 @@ fn verify_timing(prefs: &Settings, app: &str, pages: Vec<WebPage>, mut store: St
     assert_eq!(store.summary(span).unwrap().0, 8);
 }
 
-/// 普通与隐私窗口都包含两个域名，其中一个域名有两篇文章。
-fn run_window(app: &str, private: bool, port: u16) {
+/// 真实经过十秒，按正式采集频率读取前台应用和当前标签，每五秒写入一次临时数据库。
+/// 失焦直接终止测试，不能把测试以外的窗口记入样本，也不连接流量服务。
+fn verify_elapsed(
+    prefs: &Settings,
+    app: &str,
+    pid: u32,
+    probe: &mut BrowserProbe,
+    store: &mut Store,
+) {
+    let mut sampler = Sampler::default();
+    let salt = store.web_salt().unwrap();
+    // 采样点放在秒中间，避免系统调度的几毫秒抖动跨过秒边界。
+    let base = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 1;
+    let mut elapsed = Instant::now();
+    for step in 0..=10 {
+        let target = UNIX_EPOCH + Duration::from_secs(base + step) + Duration::from_millis(500);
+        sleep(target.duration_since(SystemTime::now()).unwrap_or_default());
+        if step == 0 {
+            elapsed = Instant::now();
+        }
+        let at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        assert_eq!(at, (base + step) as i64);
+        if owned_window(pid).is_none() {
+            assert_eq!(probe.read(prefs, app, pid, &salt), Reading::Waiting);
+            panic!("{app} 第 {step} 秒测试窗口失焦，未读其他窗口");
+        }
+        let (window, owner) = ttg_windows::foreground(prefs.idle_minutes, at);
+        assert!(owner == pid && window.app == app && window.state.lit());
+        let sample = Sample {
+            at,
+            tick: ttg_windows::ticks(),
+            window,
+            adapters: Adapters::default(),
+            live: false,
+        };
+        let Reading::Page(page) = probe.read(prefs, app, owner, &salt) else {
+            panic!("{app} 第 {step} 秒未识别测试页");
+        };
+        assert_eq!(page.title, "TTG-one");
+        sampler.observe_page(sample, vec![], 0, prefs, Some(page));
+        if step == 5 || step == 10 {
+            store.write(&sampler.pending).unwrap();
+            sampler.pending = Default::default();
+        }
+    }
+    let span = Span {
+        start: base as i64,
+        end: base as i64 + 10,
+    };
+    let reader = store.reader().unwrap();
+    let rows = reader.web_report(span, prefs, &Default::default()).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].browser, app);
+    assert_eq!(rows[0].title, "TTG-one");
+    assert_eq!(rows[0].screen, 10);
+    assert_eq!(rows[0].segments, 1);
+    assert_eq!(reader.summary(span).unwrap().0, 10);
+    eprintln!(
+        "{app} elapsed={:?}, web=10s, screen=10s, segments=1",
+        elapsed.elapsed()
+    );
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Profile {
+    Clean,
+    Named,
+    Multiple,
+    Private,
+    NamedPrivate,
+    Guest,
+}
+
+/// 在一次性目录内创建合成资料。单资料时头像显示姓名，多资料时可访问性标题也附带姓名。
+fn prepare_profile(path: &std::path::Path, profile: Profile) {
+    let extra = match profile {
+        Profile::Named => "",
+        Profile::Multiple | Profile::NamedPrivate => {
+            r#","Profile 1":{"name":"课程","is_using_default_name":false,"is_using_default_avatar":true,"avatar_icon":"chrome://theme/IDR_PROFILE_AVATAR_1"}"#
+        }
+        _ => return,
+    };
+    let local = r#"{"profile":{"last_used":"Default","info_cache":{"Default":{"name":"小张","is_using_default_name":false,"is_using_default_avatar":true,"avatar_icon":"chrome://theme/IDR_PROFILE_AVATAR_0"}EXTRA}}}"#;
+    std::fs::write(path.join("Local State"), local.replace("EXTRA", extra)).unwrap();
+    std::fs::create_dir(path.join("Default")).unwrap();
+    std::fs::write(
+        path.join("Default/Preferences"),
+        r#"{"profile":{"name":"小张","using_default_name":false}}"#,
+    )
+    .unwrap();
+}
+
+/// 普通、访客与隐私窗口都包含两个域名，其中一个域名有两篇文章。
+fn run_window(app: &str, kind: Profile, port: u16) {
     let profile = tempfile::tempdir().unwrap();
+    prepare_profile(profile.path(), kind);
+    let private = matches!(
+        kind,
+        Profile::Private | Profile::NamedPrivate | Profile::Guest
+    );
     let (relative, flag, tab) = if app == "chrome" {
         (
             r"Google\Chrome\Application\chrome.exe",
@@ -183,7 +287,15 @@ fn run_window(app: &str, private: bool, port: u16) {
         "--new-window",
     ]);
     cmd.arg(format!("--user-data-dir={}", profile.path().display()));
-    if private {
+    if matches!(
+        kind,
+        Profile::Named | Profile::Multiple | Profile::NamedPrivate
+    ) {
+        cmd.arg("--profile-directory=Default");
+    }
+    if matches!(kind, Profile::Guest) {
+        cmd.arg("--guest");
+    } else if private {
         cmd.arg(flag);
     }
     let tabs = [("one", "one"), ("two", "two"), ("one", "article")];
@@ -223,7 +335,7 @@ fn run_window(app: &str, private: bool, port: u16) {
         );
         assert!(
             start.elapsed() < Duration::from_secs(12),
-            "{app} private={private} tried_focus={tried_focus} skipped={skipped} unavailable={unavailable}"
+            "{app} profile={kind:?} tried_focus={tried_focus} skipped={skipped} unavailable={unavailable}"
         );
         sleep(Duration::from_millis(175));
         match probe.read(&prefs, app, pid, &salt) {
@@ -251,7 +363,7 @@ fn run_window(app: &str, private: bool, port: u16) {
         }
     }
     eprintln!(
-        "{app} private={private} tried_focus={tried_focus} skipped={skipped} unavailable={unavailable}"
+        "{app} profile={kind:?} tried_focus={tried_focus} skipped={skipped} unavailable={unavailable}"
     );
     if private {
         // 不能把启动时的空白页或网络错误视作无痕验收成功。
@@ -272,6 +384,11 @@ fn run_window(app: &str, private: bool, port: u16) {
         .as_secs() as i64;
     assert_eq!(ttg_windows::name_at(pid, now), app);
     let hwnd = owned_window(pid).unwrap();
+    // 传入不再拥有前台的进程，确认刚成功读取的网页不会被缓存到下一次采样。
+    assert_eq!(
+        probe.read(&prefs, app, std::process::id(), &salt),
+        Reading::Waiting
+    );
     // 测试窗口的标签选择通过 SelectionItem 完成，不使用键盘模拟或远程调试端口。
     unsafe {
         let uia: IUIAutomation =
@@ -291,31 +408,64 @@ fn run_window(app: &str, private: bool, port: u16) {
             let action: IUIAutomationSelectionItemPattern = item
                 .GetCurrentPatternAs(UIA_SelectionItemPatternId)
                 .unwrap();
-            action.Select().unwrap();
-            for _ in 0..40 {
-                sleep(Duration::from_millis(140));
-                if let Reading::Page(next) = probe.read(&prefs, app, pid, &salt)
-                    && next.title == format!("TTG-{target}")
-                {
+            // 选择动作可能在浏览器完成切换后才返回超时。以选中状态为准，不向系统发送按键。
+            for _ in 0..3 {
+                if action.CurrentIsSelected().is_ok_and(|v| v.as_bool()) {
                     break;
                 }
+                assert!(owned_window(pid).is_some(), "测试窗口失焦，取消标签切换");
+                let _ = action.Select();
+                sleep(Duration::from_millis(120));
             }
-            for pass in 0..2 {
+            assert!(
+                action.CurrentIsSelected().unwrap().as_bool(),
+                "测试标签未选中"
+            );
+            // 选择操作返回时，标题、标签和地址栏可能还处在不同加载阶段。
+            // 必须连续两次确认同一目标，超时报告失败类型，不输出用户输入的文本。
+            let mut previous = None;
+            let mut reason = "未就绪";
+            let deadline = Instant::now() + Duration::from_secs(6);
+            loop {
+                assert!(
+                    Instant::now() < deadline,
+                    "{app} {kind:?} 索引 {index} 切换超时：{reason}"
+                );
+                sleep(Duration::from_millis(140));
                 let at = Instant::now();
-                let Reading::Page(next) = probe.read(&prefs, app, pid, &salt) else {
-                    panic!("切换标签后未读到网页")
+                reason = match probe.read(&prefs, app, pid, &salt) {
+                    Reading::Page(page)
+                        if page.title == format!("TTG-{target}")
+                            && page.host == format!("{site}.test") =>
+                    {
+                        if let Some((prior, duration)) = previous.take()
+                            && page == prior
+                        {
+                            elapsed += at.elapsed() + duration;
+                            samples.push(page);
+                            break;
+                        }
+                        previous = Some((page, at.elapsed()));
+                        reason = "等第二次确认";
+                        continue;
+                    }
+                    Reading::Page(_) => "仍在其他页面",
+                    Reading::Skipped => "识别条件未通过",
+                    Reading::Unavailable => "工具栏读取失败",
+                    Reading::Waiting => "测试窗口失去焦点",
                 };
-                elapsed += at.elapsed();
-                assert_eq!(next.title, format!("TTG-{target}"));
-                assert_eq!(next.host, format!("{site}.test"));
-                if pass == 1 {
-                    samples.push(next);
-                }
+                previous = None;
             }
         }
         assert_ne!(samples[0].page_id, samples[1].page_id);
         assert_eq!(samples[0], samples[3]);
-        verify_timing(&prefs, app, samples, store);
+        verify_timing(&prefs, app, samples, &mut store);
+        if matches!(
+            (app, kind),
+            ("chrome", Profile::Named) | ("msedge", Profile::Multiple)
+        ) {
+            verify_elapsed(&prefs, app, pid, &mut probe, &mut store);
+        }
         eprintln!(
             "{app} three pages on two sites, timing and storage ok; mean read {:?}",
             elapsed / 8
@@ -339,10 +489,11 @@ fn run_window(app: &str, private: bool, port: u16) {
     }
 }
 
-/// 此项不进入无人值守 CI。人工触发时四个一次性窗口依次取得焦点。
+/// 此项不进入无人值守 CI。所有窗口顺序执行，避免多个测试争抢前台焦点。
 #[test]
 #[ignore = "需要 Windows 交互桌面、本机 Chrome 和 Edge，运行期间请勿切换前台窗口"]
 fn isolated_browsers() {
+    ttg_windows::listen();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -380,9 +531,16 @@ fn isolated_browsers() {
     unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
     }
-    for app in ["chrome", "msedge"] {
-        for private in [false, true] {
-            run_window(app, private, port);
+    for app in ["msedge", "chrome"] {
+        for profile in [
+            Profile::Multiple,
+            Profile::Named,
+            Profile::Clean,
+            Profile::Private,
+            Profile::NamedPrivate,
+            Profile::Guest,
+        ] {
+            run_window(app, profile, port);
         }
     }
     unsafe {

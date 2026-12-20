@@ -24,30 +24,73 @@ enum Browser {
     Edge,
 }
 
+/// 仅本次 UIA 查询借用资料名来交叉校验窗口。传给计时器的只有网页标题。
+struct Caption<'a> {
+    title: &'a str,
+    profile: Option<&'a str>,
+}
+
 impl Browser {
-    /// 匹配真实窗口根节点的产品后缀。隐私、来宾及未知后缀一律在读取地址前拒绝。
-    fn ordinary_title(self, name: &str) -> Option<&str> {
-        let suffix = match self {
+    /// 多资料窗口会把姓名放在品牌之后。只信任视图和顶层窗口一致的标题，
+    /// 不能把「网页标题 - 品牌 - 资料名」整个保存，也不能只用 contains 判断普通模式。
+    fn caption<'a>(self, view: &'a str, frame: &'a str) -> Option<Caption<'a>> {
+        if private_marker(view) || private_marker(frame) {
+            return None;
+        }
+        let brand = match self {
             Self::Chrome => " - Google Chrome",
             Self::Edge => " - Microsoft Edge",
         };
-        let title = name.strip_suffix(suffix)?.trim();
-        if title.is_empty() || private_marker(title) {
+        let (title, suffix) = view.rsplit_once(brand)?;
+        if title.trim().is_empty() {
+            return None;
+        }
+        let mut profile = if suffix.is_empty() {
             None
         } else {
-            Some(title)
-        }
-    }
-
-    /// 用户配置按钮是第二个独立信号。遇到未验证的语言或控件形态时宁可缺测。
-    fn ordinary_profile(self, profile: &str) -> bool {
-        let name = profile.trim().to_lowercase();
-        if name.is_empty() || private_marker(&name) {
-            return false;
-        }
+            Some(profile_name(suffix.strip_prefix(" - ")?)?)
+        };
         match self {
             Self::Chrome => {
-                matches!(name.as_str(), "您" | "你" | "you" | "个人" | "個人")
+                if frame.strip_suffix(brand)? != title {
+                    return None;
+                }
+            }
+            Self::Edge => {
+                // Edge 的原生标题将资料名放在品牌之前，产品名中还可能含零宽空格。
+                let native = frame
+                    .strip_suffix(" - Microsoft\u{200b} Edge")
+                    .or_else(|| frame.strip_suffix(brand))?;
+                // 多标签页还会在顶层标题中插入“和另外 2 个页面”，视图标题中没有。
+                let tail = native.strip_prefix(title)?;
+                let account = edge_account(tail)?;
+                if profile.is_some() && profile != account {
+                    return None;
+                }
+                profile = account;
+            }
+        }
+        Some(Caption {
+            title: title.trim(),
+            profile,
+        })
+    }
+
+    /// Chrome 单资料模式的头像可能只显示用户自定义名称。仅在双标题一致、
+    /// 控件身份匹配，且多资料名称也吻合时才允许这种无固定文案的按钮。
+    fn ordinary_profile(self, button: &str, id: &str, caption: &Caption<'_>) -> bool {
+        let text = button.trim();
+        if text.is_empty() || private_marker(text) {
+            return false;
+        }
+        let name = text.to_lowercase();
+        match self {
+            Self::Chrome => {
+                if let Some(expected) = caption.profile {
+                    return expected == text;
+                }
+                id == "view_1018"
+                    || matches!(name.as_str(), "您" | "你" | "you" | "个人" | "個人")
                     || [
                         "个人资料",
                         "個人資料",
@@ -64,6 +107,54 @@ impl Browser {
                 .any(|s| name.contains(s)),
         }
     }
+
+    /// Edge 精简视图没有头像。限定为已从原生标题确认资料的普通窗口和唯一的原生地址栏。
+    fn direct_omnibox(self, caption: &Caption<'_>, class: &str, id: &str) -> bool {
+        self == Self::Edge
+            && caption.profile.is_some()
+            && class == "OmniboxViewViews"
+            && id == "view_1017"
+    }
+}
+
+/// 只接受 Edge 的标签计数格式。标题从“课程”变到“课程 2”时不能把后者误当成标签数。
+fn edge_tab_count(text: &str) -> bool {
+    [
+        (" 和另外 ", " 个页面"),
+        (" 和另外 ", " 個頁面"),
+        (" and ", " more page"),
+        (" and ", " more pages"),
+    ]
+    .iter()
+    .any(|(start, end)| {
+        text.strip_prefix(start)
+            .and_then(|v| v.strip_suffix(end))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// 从去除标题与品牌后的尾部验证资料名。没有资料名时仍需完整工具栏的头像校验。
+fn edge_account(tail: &str) -> Option<Option<&str>> {
+    if tail.is_empty() || edge_tab_count(tail) {
+        return Some(None);
+    }
+    let (counter, account) = tail.split_once(" - ")?;
+    if !counter.is_empty() && !edge_tab_count(counter) {
+        return None;
+    }
+    Some(Some(profile_name(account)?))
+}
+
+/// 方括号状态、控制字符和空名称不能作为普通资料的依据。
+fn profile_name(name: &str) -> Option<&str> {
+    let name = name.trim();
+    if name.is_empty()
+        || name.starts_with(['[', '【', '(', '（'])
+        || name.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(name)
 }
 
 /// 浏览器标题和头像按钮都拒绝无痕和来宾提示。
@@ -160,18 +251,75 @@ impl Inspector {
         }
     }
 
+    /// 只接受两种已核验的工具栏结构。标准工具栏存在时必须通过头像检查，
+    /// 不能在头像缺失、隐藏或显示隐私状态时回退到其他编辑框。
+    fn address_bar(
+        &self,
+        browser: Browser,
+        top: &IUIAutomationElement,
+        caption: &Caption<'_>,
+    ) -> WinResult<Option<IUIAutomationElement>> {
+        let (bar, profile) = match browser {
+            Browser::Chrome => ("ToolbarView", "AvatarToolbarButton"),
+            Browser::Edge => ("EdgeToolbarView", "EdgeAvatarToolbarButton"),
+        };
+        unsafe {
+            let filter = self
+                .0
+                .CreatePropertyCondition(UIA_ClassNamePropertyId, &VARIANT::from(bar))?;
+            let bars = top.FindAll(TreeScope_Children, &filter)?;
+            match bars.Length()? {
+                1 => {
+                    let toolbar = bars.GetElement(0)?;
+                    if toolbar.CurrentControlType()? != UIA_ToolBarControlTypeId
+                        || toolbar.CurrentIsOffscreen()?.as_bool()
+                    {
+                        return Ok(None);
+                    }
+                    let avatar = self.child(&toolbar, profile)?;
+                    if avatar.CurrentControlType()? != UIA_ButtonControlTypeId
+                        || avatar.CurrentIsOffscreen()?.as_bool()
+                        || !browser.ordinary_profile(
+                            &avatar.CurrentName()?.to_string(),
+                            &avatar.CurrentAutomationId()?.to_string(),
+                            caption,
+                        )
+                    {
+                        return Ok(None);
+                    }
+                    let location = self.child(&toolbar, "LocationBarView")?;
+                    Ok(Some(self.child(&location, "OmniboxViewViews")?))
+                }
+                0 if browser == Browser::Edge && caption.profile.is_some() => {
+                    // Edge 有时只暴露一个原生地址栏。限定直属、唯一子项和固定标识，
+                    // 绝不从页面、侧栏、搜索弹窗或地址栏候选项查找替代输入框。
+                    let items = top.FindAll(TreeScope_Children, &self.0.CreateTrueCondition()?)?;
+                    if items.Length()? != 1 {
+                        return Ok(None);
+                    }
+                    let edit = items.GetElement(0)?;
+                    if !browser.direct_omnibox(
+                        caption,
+                        &edit.CurrentClassName()?.to_string(),
+                        &edit.CurrentAutomationId()?.to_string(),
+                    ) {
+                        return Ok(None);
+                    }
+                    Ok(Some(edit))
+                }
+                _ => Ok(None),
+            }
+        }
+    }
+
     /// 沿已验证的浏览器工具栏路径逐级查找，私密和无法判断的窗口一律不读地址。
     fn inspect(&self, req: &Request) -> WinResult<Reading> {
         if !req.current() {
             return Ok(Reading::Skipped);
         }
-        let (frame, bar, profile) = match req.browser {
-            Browser::Chrome => ("BrowserFrameViewWin", "ToolbarView", "AvatarToolbarButton"),
-            Browser::Edge => (
-                "EdgeBrowserFrameViewWin",
-                "EdgeToolbarView",
-                "EdgeAvatarToolbarButton",
-            ),
+        let frame = match req.browser {
+            Browser::Chrome => "BrowserFrameViewWin",
+            Browser::Edge => "EdgeBrowserFrameViewWin",
         };
         unsafe {
             let root = self.0.ElementFromHandle(HWND(req.hwnd as *mut _))?;
@@ -180,36 +328,20 @@ impl Inspector {
             }
             let view = self.child(&root, "BrowserRootView")?;
             let name = view.CurrentName()?.to_string();
-            let Some(title) = req.browser.ordinary_title(&name) else {
+            let native = root.CurrentName()?.to_string();
+            let Some(caption) = req.browser.caption(&name, &native) else {
                 return Ok(Reading::Skipped);
             };
-            let mut toolbar = view.clone();
-            for class in [
-                "NonClientView",
-                frame,
-                "BrowserView",
-                "TopContainerView",
-                bar,
-            ] {
-                toolbar = self.child(&toolbar, class)?;
+            let mut top = view.clone();
+            for class in ["NonClientView", frame, "BrowserView", "TopContainerView"] {
+                top = self.child(&top, class)?;
             }
-            if toolbar.CurrentControlType()? != UIA_ToolBarControlTypeId
-                || toolbar.CurrentIsOffscreen()?.as_bool()
-            {
+            let Some(edit) = self.address_bar(req.browser, &top, &caption)? else {
                 return Ok(Reading::Skipped);
-            }
-            let avatar = self.child(&toolbar, profile)?;
-            if avatar.CurrentControlType()? != UIA_ButtonControlTypeId
-                || !req
-                    .browser
-                    .ordinary_profile(&avatar.CurrentName()?.to_string())
-            {
-                return Ok(Reading::Skipped);
-            }
-            let location = self.child(&toolbar, "LocationBarView")?;
-            let edit = self.child(&location, "OmniboxViewViews")?;
+            };
             // 用户正在输入时不得读取文本。跨进程服务失败或状态改变时也不能沿用旧地址。
             if !req.current()
+                || edit.CurrentProcessId()? as u32 != req.pid
                 || edit.CurrentControlType()? != UIA_EditControlTypeId
                 || edit.CurrentIsOffscreen()?.as_bool()
                 || edit.CurrentIsPassword()?.as_bool()
@@ -225,12 +357,13 @@ impl Inspector {
             let address = pattern.CurrentValue()?.to_string();
             if edit.CurrentHasKeyboardFocus()?.as_bool()
                 || name != view.CurrentName()?
+                || native != root.CurrentName()?
                 || !req.current()
             {
                 return Ok(Reading::Skipped);
             }
             let label = if req.options.mode == WebMode::Pages {
-                title
+                caption.title
             } else {
                 ""
             };
@@ -333,23 +466,101 @@ mod tests {
 
     #[test]
     fn ordinary_windows_require_a_known_brand_and_profile() {
-        assert_eq!(
-            Browser::Chrome.ordinary_title("课程 - Google Chrome"),
-            Some("课程")
-        );
-        assert!(Browser::Edge.ordinary_profile("个人 个人资料，请检查通知"));
-        assert!(Browser::Chrome.ordinary_profile("您"));
+        let frame = "课程 - Google Chrome";
+        let chrome = Browser::Chrome.caption(frame, frame).unwrap();
+        assert_eq!(chrome.title, "课程");
+        assert!(Browser::Chrome.ordinary_profile("您", "", &chrome));
+        assert!(Browser::Chrome.ordinary_profile("小张", "view_1018", &chrome));
+        assert!(!Browser::Chrome.ordinary_profile("未验证的名称", "", &chrome));
+        assert!(!Browser::Chrome.ordinary_profile("", "view_1018", &chrome));
+        assert!(Browser::Edge.caption(frame, frame).is_none());
+        let edge = Browser::Edge
+            .caption(
+                "课程 - Microsoft Edge",
+                "课程 - 用户配置 1 - Microsoft\u{200b} Edge",
+            )
+            .unwrap();
+        assert!(Browser::Edge.ordinary_profile("个人 个人资料，请检查通知", "view_1009", &edge));
+        assert!(!Browser::Edge.ordinary_profile("", "view_1009", &edge));
+    }
+
+    #[test]
+    fn profile_name_and_tab_count_are_never_part_of_the_page_title() {
+        let frame = "课程 - Google Chrome";
+        let chrome = Browser::Chrome
+            .caption("课程 - Google Chrome - 小张", frame)
+            .unwrap();
+        assert_eq!(chrome.title, "课程");
+        assert!(Browser::Chrome.ordinary_profile("小张", "view_1018", &chrome));
+        assert!(!Browser::Chrome.ordinary_profile("小李", "view_1018", &chrome));
+        for count in ["", " 和另外 2 个页面", " and 1 more page"] {
+            let frame = format!("课程 - 下集{count} - 小张 - Microsoft\u{200b} Edge");
+            let edge = Browser::Edge
+                .caption("课程 - 下集 - Microsoft Edge - 小张", &frame)
+                .unwrap();
+            assert_eq!(edge.title, "课程 - 下集");
+            assert_eq!(edge.profile, Some("小张"));
+        }
         assert!(
             Browser::Edge
-                .ordinary_title("课程 - Google Chrome")
+                .caption(
+                    "课程 - Microsoft Edge - 小张",
+                    "课程 - 小李 - Microsoft Edge"
+                )
                 .is_none()
         );
-        assert!(!Browser::Chrome.ordinary_profile("未验证的名称"));
-        assert!(!Browser::Edge.ordinary_profile(""));
+        assert!(
+            Browser::Edge
+                .caption("课程 - Microsoft Edge", "课程二 - 小张 - Microsoft Edge")
+                .is_none()
+        );
+        assert!(
+            Browser::Chrome
+                .caption("课程 - Google Chrome - ", frame)
+                .is_none()
+        );
+        assert!(
+            Browser::Chrome
+                .caption(frame, "上一个标签 - Google Chrome")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn compact_edge_only_accepts_confirmed_native_omnibox() {
+        let edge = Browser::Edge;
+        let caption = edge
+            .caption("课程 - Microsoft Edge", "课程 - 小张 - Microsoft Edge")
+            .unwrap();
+        let plain = edge
+            .caption("课程 - Microsoft Edge", "课程 - Microsoft Edge")
+            .unwrap();
+        assert!(edge.direct_omnibox(&caption, "OmniboxViewViews", "view_1017"));
+        assert!(!edge.direct_omnibox(&plain, "OmniboxViewViews", "view_1017"));
+        assert!(!edge.direct_omnibox(&caption, "OmniboxViewViews", "view_1012"));
+        assert!(!edge.direct_omnibox(&caption, "Textfield", "view_1017"));
+        assert!(!Browser::Chrome.direct_omnibox(&caption, "OmniboxViewViews", "view_1017"));
+    }
+
+    #[test]
+    fn edge_switching_similar_tabs_must_not_mix_up_their_titles() {
+        let view = "课程 - Microsoft Edge";
+        for tail in [" 2", " 2026 版", " 和另外 x2 个页面", " and 1 secret"] {
+            let frame = format!("课程{tail} - 小张 - Microsoft Edge");
+            assert!(Browser::Edge.caption(view, &frame).is_none());
+        }
+        let frame = "课程 和另外 12 个页面 - Microsoft Edge";
+        let caption = Browser::Edge.caption(view, frame).unwrap();
+        assert_eq!(caption.title, "课程");
+        assert!(caption.profile.is_none());
     }
 
     #[test]
     fn reject_private_guest_and_unknown_window_markers() {
+        let ordinary = Caption {
+            title: "课程",
+            profile: None,
+        };
         for label in [
             "访客",
             "無痕模式",
@@ -358,23 +569,42 @@ mod tests {
             "InPrivate 浏览",
             "来宾个人资料",
         ] {
-            assert!(!Browser::Chrome.ordinary_profile(label));
-            assert!(!Browser::Edge.ordinary_profile(label));
+            assert!(!Browser::Chrome.ordinary_profile(label, "view_1018", &ordinary));
+            assert!(!Browser::Edge.ordinary_profile(label, "view_1009", &ordinary));
         }
-        assert!(
-            Browser::Chrome
-                .ordinary_title("页面 - Google Chrome（无痕）")
-                .is_none()
-        );
-        assert!(
-            Browser::Edge
-                .ordinary_title("页面 - Microsoft Edge (InPrivate)")
-                .is_none()
-        );
-        assert!(
-            Browser::Edge
-                .ordinary_title("Guest - Microsoft Edge")
-                .is_none()
-        );
+        for name in [
+            "页面 - Google Chrome（无痕）",
+            "页面 - Google Chrome（访客）",
+            "页面 - Google Chrome (Incognito)",
+            "页面 - Google Chrome - 隐身",
+            "页面 - Google Chrome（未知状态）",
+        ] {
+            assert!(
+                Browser::Chrome
+                    .caption(name, "页面 - Google Chrome")
+                    .is_none()
+            );
+        }
+        for (view, frame) in [
+            (
+                "页面 - Microsoft Edge (InPrivate)",
+                "页面 - 个人 - Microsoft Edge",
+            ),
+            (
+                "页面 - Microsoft Edge (来宾)",
+                "页面 - [访客] - Microsoft Edge",
+            ),
+            (
+                "页面 - Microsoft Edge",
+                "页面 - [InPrivate] - Microsoft\u{200b} Edge",
+            ),
+            (
+                "页面 - Microsoft Edge",
+                "页面 - [未知状态] - Microsoft Edge",
+            ),
+            ("Guest - Microsoft Edge", "Guest - Microsoft Edge"),
+        ] {
+            assert!(Browser::Edge.caption(view, frame).is_none());
+        }
     }
 }
