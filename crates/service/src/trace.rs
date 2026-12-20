@@ -82,7 +82,9 @@ impl Trace {
         let mut props = Properties::new();
         let mut controller = CONTROLTRACE_HANDLE::default();
         let status = unsafe { StartTraceW(&mut controller, name.as_ptr(), &mut props.header) };
-        ensure!(status == ERROR_SUCCESS, "系统网络跟踪启动失败 {status}");
+        if status != ERROR_SUCCESS {
+            return Err(std::io::Error::from_raw_os_error(status as i32).into());
+        }
         let tally = Arc::new(Mutex::new(Tally::new(ports)));
         let mut trace = Self {
             controller,
@@ -100,7 +102,9 @@ impl Trace {
             PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
         log.Anonymous2.EventRecordCallback = Some(event);
         let reader = unsafe { OpenTraceW(&mut log) };
-        ensure!(reader.Value != u64::MAX, "系统网络跟踪读取失败");
+        if reader.Value == u64::MAX {
+            return Err(std::io::Error::last_os_error().into());
+        }
         trace.reader = Some(reader);
         trace.task = Some(
             thread::Builder::new()
@@ -130,7 +134,9 @@ impl Trace {
                 EVENT_TRACE_CONTROL_QUERY,
             )
         };
-        ensure!(status == ERROR_SUCCESS, "系统跟踪状态查询失败 {status}");
+        if status != ERROR_SUCCESS {
+            return Err(std::io::Error::from_raw_os_error(status as i32).into());
+        }
         let lost = props.header.EventsLost as i64;
         let delta = (lost - self.lost).max(0);
         self.lost = lost;

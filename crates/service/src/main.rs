@@ -12,7 +12,7 @@ use std::{
 };
 use ttg_windows::{
     pipe::{Pipe, SERVICE},
-    protocol::{HEARTBEAT, ports},
+    protocol::{Failure, HEARTBEAT, ports},
 };
 use windows_service::{
     define_windows_service,
@@ -75,6 +75,25 @@ fn service_main(_: Vec<OsString>) {
     let _ = update(ServiceState::Stopped);
 }
 
+/// 出错时留出一次心跳的读取时间，防止断开时丢掉诊断。客户端退出或服务停止时立即返回。
+fn report_failure(pipe: &Pipe, stage: Failure, error: &anyhow::Error) {
+    let code = error
+        .downcast_ref::<std::io::Error>()
+        .and_then(|e| e.raw_os_error())
+        .unwrap_or_default();
+    if pipe.send(&stage.encode(code as u32)).is_err() {
+        return;
+    }
+    let start = Instant::now();
+    let mut buf = [0; HEARTBEAT];
+    while !STOP.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(2) {
+        if pipe.receive(&mut buf).is_err() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// 单客户端、单内核会话，未连接时休眠；已连接时只有收到明确请求才开始计数。
 fn serve() -> Result<()> {
     let pipe = Pipe::listen()?;
@@ -84,7 +103,9 @@ fn serve() -> Result<()> {
         }
         thread::sleep(Duration::from_millis(300));
     }
-    let peer = pipe.authenticate()?;
+    let peer = pipe
+        .authenticate()
+        .inspect_err(|e| report_failure(&pipe, Failure::Identity, e))?;
     let mut trace: Option<trace::Trace> = None;
     let mut last = Instant::now();
     let mut buf = [0; HEARTBEAT];
@@ -93,9 +114,14 @@ fn serve() -> Result<()> {
             let local = ports(request)?;
             let session = match trace.as_mut() {
                 Some(active) => active,
-                None => trace.insert(trace::Trace::start(local.clone())?),
+                None => trace.insert(
+                    trace::Trace::start(local.clone())
+                        .inspect_err(|e| report_failure(&pipe, Failure::TraceStart, e))?,
+                ),
             };
-            let mut frame = session.take(local)?;
+            let mut frame = session
+                .take(local)
+                .inspect_err(|e| report_failure(&pipe, Failure::TraceRead, e))?;
             frame.rows.retain_mut(|row| {
                 if let Some(id) = peer.visible_pid(row.pid, row.at) {
                     row.pid = id;

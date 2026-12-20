@@ -8,6 +8,26 @@ pub const LIMIT: usize = 4096;
 pub const CAPACITY: usize = 16 + LIMIT * SIZE;
 pub const HEARTBEAT: usize = 36;
 
+/// 服务异常只发固定阶段和系统错误码，不把高权限进程内的文件路径或原始异常传给前端。
+#[derive(Clone, Copy)]
+#[repr(u32)]
+pub enum Failure {
+    Identity = 1,
+    TraceStart = 2,
+    TraceRead = 3,
+}
+
+impl Failure {
+    /// 诊断帧与统计帧使用不同的标识，不能把失败心跳算作有效覆盖。
+    pub fn encode(self, code: u32) -> [u8; 12] {
+        let mut out = [0; 12];
+        out[..4].copy_from_slice(b"TGE3");
+        out[4..8].copy_from_slice(&(self as u32).to_le_bytes());
+        out[8..].copy_from_slice(&code.to_le_bytes());
+        out
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Record {
     pub at: i64,
@@ -62,6 +82,22 @@ impl Frame {
     }
     /// 在分配行内存前检查版本、精确长度和行数，拒绝截断、负值与异常大的流量。
     pub fn decode(buf: &[u8]) -> Result<Self> {
+        if buf.len() == 12 && buf[..4] == *b"TGE3" {
+            let stage = u32::from_le_bytes(buf[4..8].try_into()?);
+            let code = u32::from_le_bytes(buf[8..].try_into()?);
+            let message = match (stage, code) {
+                (1, _) => "客户端身份校验失败，请从原安装位置启动或覆盖修复。",
+                (2, 5) => "Windows 拒绝网络跟踪，请检查系统策略。",
+                (2, 183) => "网络跟踪会话已存在，请重启电脑后重试。",
+                (2, _) => "系统无法启动网络跟踪，请检查系统资源后重试。",
+                (3, _) => "网络跟踪意外中断，正在等待重新连接。",
+                _ => "网络服务协议不兼容，请使用同一版本的安装包修复。",
+            };
+            if code > 0 {
+                anyhow::bail!("{message}（系统错误 {code}）");
+            }
+            anyhow::bail!(message);
+        }
         ensure!(buf.len() >= 16 && buf[..4] == SIGNATURE, "无效的采集消息头");
         let count = u32::from_le_bytes(buf[4..8].try_into()?) as usize;
         let lost = i64::from_le_bytes(buf[8..16].try_into()?);
@@ -95,5 +131,24 @@ impl Frame {
             });
         }
         Ok(Self { lost, rows })
+    }
+}
+
+#[test]
+fn service_failure_is_never_a_valid_sample() {
+    for (stage, code, reason) in [
+        (Failure::Identity, 0, "身份校验"),
+        (Failure::TraceStart, 183, "会话已存在"),
+        (Failure::TraceStart, 5, "拒绝"),
+        (Failure::TraceRead, 0, "意外中断"),
+    ] {
+        let data = stage.encode(code);
+        assert!(
+            Frame::decode(&data)
+                .unwrap_err()
+                .to_string()
+                .contains(reason)
+        );
+        assert!(Frame::decode(&data[..11]).is_err());
     }
 }

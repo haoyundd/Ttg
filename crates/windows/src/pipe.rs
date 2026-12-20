@@ -80,7 +80,7 @@ impl Pipe {
         }
     }
 
-    /// 服务只接受与自身位于同一受保护安装目录的正式客户端；用 OS 返回的进程和会话号。
+    /// 使用管道对端的真实进程与会话，校验整机安装记录和打包摘要。客户端可以安装在其他盘。
     pub fn authenticate(&self) -> Result<Peer> {
         let (mut pid, mut id) = (0, 0);
         unsafe {
@@ -94,16 +94,13 @@ impl Pipe {
         }
         let handle = process_handle(pid)?;
         let path = image_path(&handle).ok_or_else(|| anyhow::anyhow!("无法校验应用"))?;
-        let expected = std::env::current_exe()?.with_file_name("TtgDesktop.exe");
-        ensure!(
-            path.canonicalize()? == expected.canonicalize()?,
-            "客户端不属于此安装目录"
-        );
         let sid = user_sid(&handle).ok_or_else(|| anyhow::anyhow!("无法校验用户"))?;
+        let client = crate::network_install::Installation::read()?.client(&path)?;
         Ok(Peer {
             id,
             sid,
             _process: handle,
+            _client: client,
         })
     }
 
@@ -111,7 +108,7 @@ impl Pipe {
     pub fn connect() -> Result<Self> {
         let pid = service_pid()?;
         Self::open(pid).map_err(|_| {
-            anyhow::anyhow!("TtgNetwork 正在运行，通信未就绪。请确认使用同一安装目录的桌面程序。")
+            anyhow::anyhow!("TtgNetwork 正在运行，连接尚未就绪。请确认其他 Windows 会话没有占用服务，再重试或修复。")
         })
     }
 
@@ -187,6 +184,7 @@ pub struct Peer {
     id: u32,
     sid: String,
     _process: OwnedHandle,
+    _client: std::fs::File,
 }
 impl Peer {
     pub fn visible_pid(&self, pid: u32, at: i64) -> Option<u32> {
@@ -238,7 +236,7 @@ fn service_pid() -> Result<u32> {
         ensure!(ok != 0, "无法查询 TtgNetwork 的运行状态。");
         ensure!(
             status.dwCurrentState == SERVICE_RUNNING && status.dwProcessId != 0,
-            "TtgNetwork 未在运行。请在 Windows 服务中启动它，或运行安装包修复。"
+            "TtgNetwork 已停止。请在设置中修复网络服务。"
         );
         Ok(status.dwProcessId)
     }
@@ -247,7 +245,7 @@ fn service_pid() -> Result<u32> {
 /// 确实未安装时才建议安装。没有服务查询权限与未安装是两种不同故障。
 fn service_error(code: WIN32_ERROR) -> anyhow::Error {
     if code == ERROR_SERVICE_DOES_NOT_EXIST {
-        anyhow::anyhow!("未安装 TtgNetwork。请重新运行安装包，保留默认目录并启用分应用网络统计。")
+        anyhow::anyhow!("未安装 TtgNetwork。请在设置中安装网络服务，无需移动主程序。")
     } else {
         anyhow::anyhow!("无法打开 TtgNetwork（Windows 错误 {code}），请检查服务权限。")
     }

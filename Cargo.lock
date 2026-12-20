@@ -3922,6 +3922,7 @@ name = "ttg-network"
 version = "0.3.2"
 dependencies = [
  "anyhow",
+ "tempfile",
  "ttg-core",
  "ttg-windows",
  "windows-service",
@@ -3947,12 +3948,16 @@ version = "0.3.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "hex",
  "png",
+ "serde",
+ "sha2",
  "tempfile",
  "ttg-core",
  "ttg-storage",
  "windows",
  "windows-registry",
+ "windows-service",
  "windows-sys 0.61.2",
 ]
 

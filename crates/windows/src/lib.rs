@@ -2,6 +2,8 @@
 pub mod browser;
 mod desktop;
 mod icons;
+pub mod network_install;
+pub mod network_setup;
 pub mod pipe;
 pub mod protocol;
 mod proxy;
