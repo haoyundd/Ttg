@@ -8,6 +8,9 @@ $installer = Get-Content -Raw -LiteralPath (Join-Path $root 'target\release\nsis
 # 以本次打包的目标版本验证升级，避免一直测试旧版安装器的修复分支。
 $version = [regex]::Match($installer, '(?m)^!define VERSION "(\d+\.\d+\.\d+)"').Groups[1].Value
 if (-not $version) { throw '未识别到本次安装包的版本' }
+if ($version -cne (Get-Content -Raw -LiteralPath (Join-Path $root 'package.json') | ConvertFrom-Json).version) {
+    throw '安装器与当前项目版本不同，请先完成本次打包'
+}
 $plugins = [regex]::Match($installer, '(?m)^!addplugindir "([^"]+nsis_tauri_utils-[^"]+)"').Groups[1].Value
 if (-not $plugins -or !(Test-Path -LiteralPath (Join-Path $plugins 'nsis_tauri_utils.dll'))) {
     throw '找不到与安装器一致的 NSIS 版本比较插件'
@@ -19,6 +22,12 @@ if (!(Test-Path -LiteralPath $compiler)) { throw '请核对 Tauri CLI 的 NSIS �
 if ($LASTEXITCODE) { throw '升级规则测试包编译失败' }
 $test = Join-Path $Stage 'TtgUpgradeTest.exe'
 Copy-Item -LiteralPath $test -Destination (Join-Path $Stage 'inactive.exe')
+# 文件提取、修复和卸载均不得在自定义目录覆盖或删除无关同名文件。
+$custom = Join-Path $Stage '另一个磁盘\有空格的 目录\Ttg'
+New-Item -ItemType Directory -Path $custom | Out-Null
+$unrelated = Join-Path $custom 'ttg-network.exe'
+[IO.File]::WriteAllBytes($unrelated, [Text.Encoding]::UTF8.GetBytes('非 Ttg 的同名文件'))
+$unrelatedHash = (Get-FileHash -LiteralPath $unrelated).Hash
 # 仅启动本脚本生成的无安装动作测试程序，分别验证空闲文件与被占用的文件。
 foreach ($case in @(@{ Arg='/idle'; Exit=0 }, @{ Arg='/busy'; Exit=32 }, @{ Arg='/files'; Exit=0 }, @{ Arg='/files'; Exit=0 }, @{ Arg='/cleanup'; Exit=0 })) {
     $dummy = Join-Path $Stage '模拟系统目录\Ttg'
@@ -29,6 +38,7 @@ foreach ($case in @(@{ Arg='/idle'; Exit=0 }, @{ Arg='/busy'; Exit=32 }, @{ Arg=
     }
     $result = Start-Process -FilePath $test -ArgumentList $case.Arg -WindowStyle Hidden -PassThru -Wait
     if ($result.ExitCode -ne $case.Exit) { throw "升级规则验收失败 $($case.Arg)，场景编号 $($result.ExitCode)" }
+    if ((Get-FileHash -LiteralPath $unrelated).Hash -cne $unrelatedHash) { throw '自定义目录内无关同名文件已变更' }
     if ($case.Arg -eq '/files') {
         $helper = (Get-FileHash -LiteralPath (Join-Path $dummy 'TtgNetworkSetup.exe')).Hash
         if ($helper -cne (Get-FileHash -LiteralPath (Join-Path $Stage 'TtgNetworkSetup.exe')).Hash) {
@@ -36,4 +46,4 @@ foreach ($case in @(@{ Arg='/idle'; Exit=0 }, @{ Arg='/busy'; Exit=32 }, @{ Arg=
         }
     }
 }
-Write-Host '已验证安装、升级、修复、降级、异常记录、文件占用以及自定义目录下网络服务的安装选择'
+Write-Host '已模拟验证安装、升级、修复、降级、异常记录、文件占用、旧副本范围及无关文件保留'

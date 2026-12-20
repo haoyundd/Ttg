@@ -4,6 +4,28 @@ Var TtgNetworkPlan
 Var TtgNetworkPrior
 Var TtgNetworkQuiet
 Var TtgNetworkExplicit
+Var TtgLegacyPrior
+Var TtgLegacyLocation
+
+; 仅在已有安装记录确认为旧自定义目录时标记。修复只能重试同一路径上尚未完成的清理。
+!macro TtgLegacyPolicy
+Function TtgDecideLegacy
+  StrCpy $TtgLegacyLocation ""
+  StrCmp $INSTDIR "" ttg_legacy_end
+  StrCmp $INSTDIR "$PROGRAMFILES64\Ttg" ttg_legacy_end
+  StrCmp $TtgLocation '$\"$INSTDIR$\"' 0 ttg_legacy_end
+  StrCmp $TtgAction "repair" ttg_legacy_retry
+  StrCmp $TtgAction "upgrade" 0 ttg_legacy_end
+  StrCmp $ExistingVersion "0.3.1" ttg_legacy_mark
+  StrCmp $ExistingVersion "0.3.2" ttg_legacy_mark
+  StrCmp $ExistingVersion "0.3.3" ttg_legacy_mark
+ttg_legacy_retry:
+  StrCmp $TtgLegacyPrior $INSTDIR 0 ttg_legacy_end
+ttg_legacy_mark:
+  StrCpy $TtgLegacyLocation "$INSTDIR"
+ttg_legacy_end:
+FunctionEnd
+!macroend
 
 !macro TtgNetworkPolicy
 Function TtgDecideNetwork

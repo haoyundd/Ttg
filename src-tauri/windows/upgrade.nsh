@@ -57,6 +57,7 @@ FunctionEnd
 ; 只读取当前位数、安装范围对应的卸载记录。不执行旧版卸载器，保留登录项和服务配置。
 !macro TtgMaintenancePages
 !insertmacro TtgInstallPolicy
+!insertmacro TtgLegacyPolicy
 Function TtgDetectExisting
   Call FindWixInstall
   ReadRegStr $TtgInstalledName SHCTX "${UNINSTKEY}" "DisplayName"

@@ -27,6 +27,16 @@ Var PassiveMode
 Var RestartManagerSession
 !insertmacro TtgInstallPolicy
 !insertmacro TtgNetworkPolicy
+!insertmacro TtgLegacyPolicy
+
+; 只比对准备清理的目录，不调用助手，也不访问真实注册表。
+!macro CheckLegacy expected code
+  Call TtgDecideLegacy
+  ${If} $TtgLegacyLocation != "${expected}"
+    SetErrorLevel ${code}
+    Quit
+  ${EndIf}
+!macroend
 
 ; 只执行网络安装决策，不写机器记录、不调用任何服务程序。
 !macro CheckNetwork expected code
@@ -59,6 +69,7 @@ Var RestartManagerSession
 Section
   StrCpy $PassiveMode 0
   !insertmacro CheckAction fresh 10
+  !insertmacro CheckLegacy "" 50
   !insertmacro CheckNetwork ask 40
   StrCpy $TtgNetworkQuiet 1
   !insertmacro CheckNetwork skip 41
@@ -68,12 +79,14 @@ Section
   StrCpy $TtgNetworkQuiet 0
   !insertmacro Installed "D:\Ttg" "0.3.2"
   !insertmacro CheckAction upgrade 28
+  !insertmacro CheckLegacy "D:\Ttg" 51
   !insertmacro CheckNetwork ask 43
   StrCpy $TtgNetworkPrior "previous"
   !insertmacro CheckNetwork skip 44
   StrCpy $TtgNetworkPrior ""
   !insertmacro Installed "$PROGRAMFILES64\Ttg" "0.3.2"
   !insertmacro CheckAction upgrade 29
+  !insertmacro CheckLegacy "" 52
   !insertmacro CheckNetwork skip 45
   StrCpy $TtgNetworkImage '$\"$PROGRAMFILES64\Ttg\ttg-network.exe$\"'
   !insertmacro CheckNetwork restore 46
@@ -82,18 +95,30 @@ Section
   StrCpy $TtgNetworkImage ""
   !insertmacro Installed "D:\Ttg" "0.2.0"
   !insertmacro CheckAction upgrade 11
+  !insertmacro CheckLegacy "" 53
   !insertmacro Installed "C:\Program Files\Ttg" "0.3.0"
   !insertmacro CheckAction upgrade 12
   !insertmacro Installed "E:\统计 软件\Ttg" "0.3.1"
   !insertmacro CheckAction upgrade 27
+  !insertmacro CheckLegacy "E:\统计 软件\Ttg" 54
+  !insertmacro Installed "E:\统计 软件\Ttg" "0.3.3"
+  !insertmacro CheckAction upgrade 55
+  !insertmacro CheckLegacy "E:\统计 软件\Ttg" 56
   !insertmacro Installed "E:\统计 软件\Ttg" "${VERSION}"
   !insertmacro CheckAction repair 13
+  !insertmacro CheckLegacy "" 57
+  StrCpy $TtgLegacyPrior "D:\Ttg"
+  !insertmacro CheckLegacy "" 58
+  StrCpy $TtgLegacyPrior "$INSTDIR"
+  !insertmacro CheckLegacy "E:\统计 软件\Ttg" 59
+  StrCpy $TtgLegacyPrior ""
   !insertmacro CheckNetwork ask 48
   StrCpy $ExistingVersion "65535.65535.65535"
   !insertmacro CheckAction downgrade 14
   StrCpy $ExistingVersion "0.2.0"
   StrCpy $INSTDIR "E:\Ttg"
   !insertmacro CheckAction conflict 15
+  !insertmacro CheckLegacy "" 60
   !insertmacro Installed "D:\Ttg" "0.2.0"
   StrCpy $TtgBinary "other.exe"
   !insertmacro CheckAction conflict 16

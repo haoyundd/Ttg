@@ -1,4 +1,5 @@
 //! 桌面程序允许装到任意本地盘。高权限组件只从系统程序目录加载，身份由安装器写入 HKLM。
+mod legacy;
 use anyhow::{Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
@@ -94,6 +95,12 @@ fn verified_file(path: &Path, expected: &str) -> Result<File> {
         meta.is_file() && (1..=128 * 1024 * 1024).contains(&meta.len()),
         "组件大小异常"
     );
+    ensure!(digest(&mut file)? == expected, "组件与安装包不匹配");
+    Ok(file)
+}
+
+/// 从当前持有的句柄分段读取，不在校验后重新按文件名打开。
+fn digest(file: &mut File) -> Result<String> {
     let mut hash = Sha256::new();
     let mut buf = [0; 32768];
     loop {
@@ -103,11 +110,7 @@ fn verified_file(path: &Path, expected: &str) -> Result<File> {
         }
         hash.update(&buf[..n]);
     }
-    ensure!(
-        hex::encode(hash.finalize()) == expected,
-        "组件与安装包不匹配"
-    );
-    Ok(file)
+    Ok(hex::encode(hash.finalize()))
 }
 
 /// 由受保护的整机卸载记录提供路径和两个构建期摘要，不能对可写目录内的程序现场签发信任。

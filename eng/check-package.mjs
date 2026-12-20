@@ -85,6 +85,13 @@ assert.ok(
   '卸载时缺少登录项归属或升级检查',
 )
 const upgrade = readFileSync(join('src-tauri', 'windows', 'upgrade.nsh'), 'utf8')
+assert.ok(
+  upgrade.includes('!insertmacro TtgLegacyPolicy') &&
+    hooks.includes('Call TtgDecideLegacy') &&
+    hooks.includes('"${TTG_NET_HELPER}" --cleanup-legacy') &&
+    !/Delete\s+"?\$INSTDIR\\ttg-network\.exe/i.test(hooks + networkFiles + nsis),
+  '旧服务副本须由已配对的助手按安装记录核验，禁止按路径直接删除',
+)
 const init = nsis.slice(nsis.indexOf('Function .onInit'), nsis.indexOf('!include "webview2.nsh"'))
 assert.ok(
   init.indexOf('Call RestorePreviousInstallLocation') >= 0 &&

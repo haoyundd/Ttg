@@ -98,7 +98,10 @@ fn config(target: &Path) -> ServiceInfo {
 /// 只操作路径、账户和类型均匹配的服务。启动失败时撤销本次新建的服务条目。
 pub fn manage(action: &str) -> Result<()> {
     ensure!(
-        matches!(action, "--install" | "--stop" | "--remove"),
+        matches!(
+            action,
+            "--install" | "--stop" | "--remove" | "--cleanup-legacy"
+        ),
         "无效安装操作"
     );
     let dir = location()?;
@@ -121,6 +124,13 @@ pub fn manage(action: &str) -> Result<()> {
     };
     if let Some(service) = &existing {
         check_config(&service.query_config()?, &target)?;
+    }
+
+    // 清理与服务启停完全分开。必须由已配对的受保护助手执行，不接受外部路径。
+    if action == "--cleanup-legacy" {
+        let install = Installation::read()?;
+        let _helper = install.component(&dir.join(SETUP))?;
+        return install.cleanup_legacy(&dir);
     }
 
     if action != "--install" {

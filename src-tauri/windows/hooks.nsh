@@ -23,6 +23,8 @@ Var TtgWelcome
     StrCpy $TtgNetworkExplicit 1
   Call TtgDecideNetwork
   StrCmp $TtgNetworkPlan "conflict" ttg_pre_conflict
+  ReadRegStr $TtgLegacyPrior SHCTX "${UNINSTKEY}" "TtgLegacyLocation"
+  Call TtgDecideLegacy
   !insertmacro TtgExtractNetwork ttg_pre_conflict
   StrCmp $TtgNetworkPlan "restore" 0 ttg_pre_ready
   nsExec::ExecToLog '"${TTG_NET_HELPER}" --stop'
@@ -43,6 +45,9 @@ ttg_pre_done:
   WriteRegStr SHCTX "${UNINSTKEY}" "TtgDesktopSHA256" "${TTG_DESKTOP_SHA256}"
   WriteRegStr SHCTX "${UNINSTKEY}" "TtgNetworkSHA256" "${TTG_NETWORK_SHA256}"
   IfErrors ttg_net_failed
+  ; 只把已核对的原目录写入整机安装记录，助手不接受路径参数。
+  StrCmp $TtgLegacyLocation "" +2
+    WriteRegStr SHCTX "${UNINSTKEY}" "TtgLegacyLocation" "$TtgLegacyLocation"
   StrCmp $TtgNetworkPlan "skip" ttg_done
   StrCmp $TtgNetworkPlan "ask" 0 ttg_install_network
   MessageBox MB_YESNO|MB_ICONQUESTION "是否启用分应用网络统计？$\r$\n$\r$\n主程序保留在 $INSTDIR。网络服务将独立安装到 ${TTG_NET_DIR}，随 Windows 启动。仅在已授权的 Ttg 记录期间统计流量，不保存地址和通信正文。$\r$\n$\r$\n选“否”后仍可使用整机统计，稍后可在设置中安装。" /SD IDNO IDYES ttg_install_network
@@ -56,6 +61,18 @@ ttg_install_network:
 ttg_net_failed:
   MessageBox MB_ICONEXCLAMATION "分应用服务未就绪。整机流量可继续使用，请打开 Ttg 设置检查并修复网络服务。" /SD IDOK
 ttg_done:
+  StrCmp $TtgLegacyLocation "" ttg_cleanup_end
+  SetOutPath "${TTG_NET_DIR}"
+  nsExec::ExecToLog '"${TTG_NET_HELPER}" --cleanup-legacy'
+  Pop $1
+  SetOutPath $INSTDIR
+  StrCmp $1 0 0 ttg_cleanup_preserved
+  DeleteRegValue SHCTX "${UNINSTKEY}" "TtgLegacyLocation"
+  Goto ttg_cleanup_end
+ttg_cleanup_preserved:
+  MessageBox MB_ICONINFORMATION "未清理主程序目录中的旧网络组件。文件可能被占用，或无法确认它属于旧版 Ttg。已保留原文件，不影响整机统计。关闭占用程序后可再次运行本安装包修复。" /SD IDOK
+ttg_cleanup_end:
+  ClearErrors
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
