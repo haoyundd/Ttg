@@ -10,6 +10,7 @@ OutFile "${CHECKDIR}\TtgUpgradeTest.exe"
 !include "FileFunc.nsh"
 !include "Win\RestartManager.nsh"
 !include "..\src-tauri\windows\upgrade.nsh"
+!include "..\src-tauri\windows\network-policy.nsh"
 
 !define PRODUCTNAME "Ttg"
 !define MAINBINARYNAME "TtgDesktop"
@@ -20,6 +21,16 @@ Var WixSearchResult
 Var PassiveMode
 Var RestartManagerSession
 !insertmacro TtgInstallPolicy
+!insertmacro TtgNetworkPolicy
+
+; 只执行网络安装决策，不写机器记录、不调用任何服务程序。
+!macro CheckNetwork expected code
+  Call TtgDecideNetwork
+  ${If} $TtgNetworkPlan != "${expected}"
+    SetErrorLevel ${code}
+    Quit
+  ${EndIf}
+!macroend
 
 ; 失败时用场景编号返回，调用方无需查看界面或写入日志。
 !macro CheckAction expected code
@@ -43,6 +54,27 @@ Var RestartManagerSession
 Section
   StrCpy $PassiveMode 0
   !insertmacro CheckAction fresh 10
+  !insertmacro CheckNetwork ask 40
+  StrCpy $TtgNetworkQuiet 1
+  !insertmacro CheckNetwork skip 41
+  StrCpy $TtgNetworkExplicit 1
+  !insertmacro CheckNetwork install 42
+  StrCpy $TtgNetworkExplicit 0
+  StrCpy $TtgNetworkQuiet 0
+  !insertmacro Installed "D:\Ttg" "0.3.2"
+  !insertmacro CheckAction upgrade 28
+  !insertmacro CheckNetwork ask 43
+  StrCpy $TtgNetworkPrior "previous"
+  !insertmacro CheckNetwork skip 44
+  StrCpy $TtgNetworkPrior ""
+  !insertmacro Installed "$PROGRAMFILES64\Ttg" "0.3.2"
+  !insertmacro CheckAction upgrade 29
+  !insertmacro CheckNetwork skip 45
+  StrCpy $TtgNetworkImage '$\"$PROGRAMFILES64\Ttg\ttg-network.exe$\"'
+  !insertmacro CheckNetwork restore 46
+  StrCpy $TtgNetworkImage '$\"D:\Ttg\ttg-network.exe$\"'
+  !insertmacro CheckNetwork conflict 47
+  StrCpy $TtgNetworkImage ""
   !insertmacro Installed "D:\Ttg" "0.2.0"
   !insertmacro CheckAction upgrade 11
   !insertmacro Installed "C:\Program Files\Ttg" "0.3.0"
@@ -51,6 +83,7 @@ Section
   !insertmacro CheckAction upgrade 27
   !insertmacro Installed "E:\统计 软件\Ttg" "${VERSION}"
   !insertmacro CheckAction repair 13
+  !insertmacro CheckNetwork ask 48
   StrCpy $ExistingVersion "65535.65535.65535"
   !insertmacro CheckAction downgrade 14
   StrCpy $ExistingVersion "0.2.0"

@@ -1,5 +1,6 @@
 // 逐字节比对安装包和发布目录，只允许 Tauri 在封装时替换的 NSIS 三字节标记。
 import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 // 对安装器及解包后的两个程序检查 UTF-8 / UTF-16 路径，不能只查压缩后的安装包。
@@ -14,8 +15,12 @@ function checkLocalPaths(bytes, name) {
 }
 const stage = process.argv[2]
 checkLocalPaths(readFileSync(process.argv[3]), 'NSIS')
-for (const name of ['TtgDesktop.exe', 'ttg-network.exe']) {
-  const original = readFileSync(join('target', 'release', name))
+const pair = readFileSync(join('src-tauri', 'gen', 'network-pair.nsh'), 'utf8')
+for (const [name, source, field] of [
+  ['TtgDesktop.exe', 'TtgDesktop.exe', 'TTG_DESKTOP_SHA256'],
+  ['TtgNetworkSetup.exe', 'ttg-network.exe', 'TTG_NETWORK_SHA256'],
+]) {
+  const original = readFileSync(join('target', 'release', source))
   const extracted = readFileSync(join(stage, name))
   checkLocalPaths(extracted, name)
   assert.equal(original.toString('ascii', 0, 2), 'MZ')
@@ -26,6 +31,8 @@ for (const name of ['TtgDesktop.exe', 'ttg-network.exe']) {
     if (i !== -1) original.write('NSS', i + marker.length - 3, 'ascii')
   }
   assert.ok(extracted.equals(original), name + ' 与构建产物不一致')
+  const hash = createHash('sha256').update(extracted).digest('hex')
+  assert.ok(pair.includes('!define ' + field + ' "' + hash + '"'), name + ' 与安装器配对摘要不一致')
   // 检查解包后的 DLL 名称，防止构建选项退回动态 MSVC 运行库而仅在开发机上通过。
   assert.ok(
     !/(?:VCRUNTIME|MSVCP)14\d(?:_\d+)?\.dll\x00/i.test(extracted.toString('latin1')),
@@ -42,6 +49,17 @@ assert.ok(nsis.includes('!define VERSION "' + version + '"'), '安装器版本�
 assert.ok(nsis.includes('!define MAINBINARYNAME "TtgDesktop"'), '桌面程序文件名已经改变')
 assert.ok(nsis.includes('!define INSTALLMODE "perMachine"'), '安装范围已经改变')
 assert.ok(nsis.includes('windows\\hooks.nsh"'), '没有加载服务安装钩子')
+assert.ok(
+  !nsis.includes('/oname=ttg-network.exe') &&
+    !hooks.includes('"$INSTDIR\\ttg-network.exe" --') &&
+    hooks.includes('!define TTG_NET_DIR "$PROGRAMFILES64\\Ttg"') &&
+    hooks.includes('File "/oname=TtgNetworkSetup.exe"') &&
+    hooks.includes('"TtgDesktopSHA256" "${TTG_DESKTOP_SHA256}"') &&
+    hooks.includes('"TtgNetworkSHA256" "${TTG_NETWORK_SHA256}"') &&
+    hooks.includes('"${TTG_NET_HELPER}" --remove') &&
+    hooks.includes('Delete "${TTG_NET_HELPER}"'),
+  '网络服务必须使用系统程序目录中的受保护助手，校验自身和客户端，支持卸载清理',
+)
 assert.ok(
   !nsis.includes('DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run"'),
   '检测到未经归属校验的卸载清理',

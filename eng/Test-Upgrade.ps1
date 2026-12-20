@@ -24,4 +24,4 @@ foreach ($case in @(@{ Arg='/idle'; Exit=0 }, @{ Arg='/busy'; Exit=32 })) {
     $result = Start-Process -FilePath $test -ArgumentList $case.Arg -WindowStyle Hidden -PassThru -Wait
     if ($result.ExitCode -ne $case.Exit) { throw "升级规则验收失败 $($case.Arg)，场景编号 $($result.ExitCode)" }
 }
-Write-Host '已验证全新安装、升级、修复、降级保护、异常安装记录及文件占用处理'
+Write-Host '已验证安装、升级、修复、降级、异常记录、文件占用以及自定义目录下网络服务的安装选择'

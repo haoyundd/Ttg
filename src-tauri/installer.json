@@ -1,9 +1,9 @@
 {
+  "build": {
+    "beforeBundleCommand": "node eng/prepare-network.mjs"
+  },
   "bundle": {
     "active": true,
-    "resources": {
-      "../target/release/ttg-network.exe": "ttg-network.exe"
-    },
     "windows": {
       "allowDowngrades": false,
       "nsis": {

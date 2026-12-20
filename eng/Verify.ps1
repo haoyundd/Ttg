@@ -31,7 +31,7 @@ try {
     pnpm.cmd build
     pnpm.cmd test
     if ($Package) {
-        # 服务镜像单独构建，NSIS 把它放入主程序所在目录。这个流程不会安装服务。
+        # 服务镜像单独构建。安装包只内置固定位置的安装助手，验收流程不会注册服务。
         & (Join-Path $PSScriptRoot 'Prepare-Installer.ps1')
         # 即便剥离符号，Rust 的 panic 位置仍会保留依赖源码路径。只对发布构建匿名化，兼容含空格的 Windows 路径。
         $flags = @()
@@ -50,7 +50,7 @@ try {
         if (-not (Test-Path -LiteralPath $sevenZip)) { throw '需要 7-Zip 校验 NSIS 包内容' }
         $stage = Join-Path $root ('artifacts\checks\' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $stage | Out-Null
-        & $sevenZip e $installer "-o$stage" TtgDesktop.exe ttg-network.exe -y
+        & $sevenZip e $installer "-o$stage" TtgDesktop.exe TtgNetworkSetup.exe -y
         node.exe eng/check-package.mjs $stage $installer
         & (Join-Path $PSScriptRoot 'Test-Upgrade.ps1') -Stage $stage
         $destination = Join-Path $root "artifacts\$version"
