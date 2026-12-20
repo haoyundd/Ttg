@@ -1,0 +1,29 @@
+name: 试用反馈与建议
+description: 哪个日常场景值得改进，或哪个数字难以理解
+title: "[反馈] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        谢谢试用。这里是公开讨论区，只需描述场景，不要上传数据库、浏览记录、真实网址、个人路径或未脱敏截图。
+        安全问题请先看[安全报告说明](https://github.com/haoyundd/Ttg/security/policy)，不要公开复现细节。
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 你遇到了什么情况
+      description: 哪个细节让你停下来，或需要在其他应用里反复操作？
+      placeholder: "例如电脑连接手机热点时，我想尽快知道哪个应用正在后台下载。"
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 你希望 Ttg 怎样帮忙
+      description: 可选。欢迎用虚构数据举例，也可以说说当前哪里做得好。
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 公开前确认
+      options:
+        - label: 内容中没有个人信息或真实使用记录。
+          required: true

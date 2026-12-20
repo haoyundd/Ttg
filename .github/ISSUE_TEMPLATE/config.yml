@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全或隐私问题
+    url: https://github.com/haoyundd/Ttg/security/policy
+    about: 请先阅读私密报告说明，不要在公开问题中描述敏感细节。
+  - name: 获取最新公开版
+    url: https://github.com/haoyundd/Ttg/releases/latest
+    about: 下载 Windows 安装包和对应的 SHA-256 校验文件。

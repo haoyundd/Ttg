@@ -1,0 +1,57 @@
+name: 报告问题
+description: 安装升级、计时、网站、流量或其他功能与预期不符
+title: "[问题] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这里的内容会公开。请使用虚构应用、示例域名和大致时长描述现象。
+        不要上传数据库、浏览记录、完整网址、个人路径、令牌或未脱敏截图。
+        怀疑隐私泄露、文件误删或权限问题时，请先阅读[安全报告说明](https://github.com/haoyundd/Ttg/security/policy)。
+  - type: input
+    id: versions
+    attributes:
+      label: Ttg 和 Windows 版本
+      description: 可以在 Ttg 设置页底部看到版本。无需提供用户名、设备名或序列号。
+      placeholder: "例如 Ttg 0.3.4，Windows 11 x64"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题出在哪里
+      options:
+        - 安装、升级或卸载
+        - 登录启动、托盘或暂停
+        - 屏幕或应用时间
+        - 网站或网页时间
+        - 流量、代理或网络服务
+        - 历史、备份或报告
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 怎么重现
+      description: 只写相关操作。网站问题可补充浏览器和统计模式，流量问题可补充服务状态和是否使用代理，升级问题可写原版本。
+      placeholder: |
+        1. 在「网站设置」选「仅记录域名」。
+        2. 用 Chrome 普通窗口打开 example.com 并保持前台一分钟。
+        3. 回到网站页查看今天的记录。
+    validations:
+      required: true
+  - type: textarea
+    id: observation
+    attributes:
+      label: 你原本期待什么，实际看到了什么
+      description: 如果有提示，可摘录不含个人信息的短句。请区分「—」和数字 0。
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 公开前确认
+      options:
+        - label: 已去掉个人信息、真实网页、敏感路径和私人记录。
+          required: true

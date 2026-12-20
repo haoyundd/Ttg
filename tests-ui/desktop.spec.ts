@@ -450,6 +450,15 @@ test('七页可用，宽度不溢出', async ({ page }) => {
   }
   expect(failures).toEqual([])
 })
+test('大窗口可同时查看流量额度和多行排行，首页示例只使用合成数据', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1060 })
+  await open(page)
+  await go(page, 2)
+  await expect(page.getByText('Steam', { exact: true })).toBeInViewport()
+  await expect(page.getByText('微信', { exact: true })).toBeInViewport()
+  await expect(page.getByText('调整额度')).toBeInViewport()
+  await page.screenshot({ path: 'artifacts/preview/network.png' })
+})
 test('首次预览不写设置、可返回引导且保留导入机会和勾选状态', async ({ page }) => {
   await open(page, 'fresh')
   const dialog = page.getByRole('dialog')
