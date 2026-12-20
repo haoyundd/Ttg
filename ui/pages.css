@@ -205,6 +205,36 @@ td .identity .ellipsis {
   margin: 9px 0;
   max-width: 64ch;
 }
+.network-service {
+  display: grid;
+  gap: 8px;
+  padding: 11px 14px;
+  background-color: #fbefd8;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.network-service p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.network-service.healthy {
+  background-color: #e2efd4;
+}
+.network-service.compact {
+  flex: 1 0 100%;
+  padding: 9px 0 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 14px;
+  border-top: 1px solid #c7b88f;
+  background: transparent;
+}
+.network-service.compact .service-action {
+  grid-column: 2;
+  grid-row: 1 / 3;
+}
+.service-ok {
+  color: #29562e;
+}
 .rules {
   display: flex;
   flex-wrap: wrap;

@@ -15,6 +15,7 @@ import {
 } from 'lucide-vue-next'
 import PanelBox from '../components/PanelBox.vue'
 import WebOptions from '../components/WebOptions.vue'
+import NetworkService from '../components/NetworkService.vue'
 import { webModes } from '../web'
 import {
   cfg,
@@ -26,9 +27,7 @@ import {
   saveFile,
   showApp,
   display,
-  live,
   networkText,
-  retry,
 } from '../session'
 import { pad } from '../format'
 import type { Settings } from '../models'
@@ -132,10 +131,7 @@ function clear() {
             >分应用网络采集<small>{{ networkText }}</small></span
           ><input v-model="draft.network" type="checkbox"
         /></label>
-        <div v-if="live?.network === 'offline'" class="row wrap">
-          <p class="note">{{ live.networkError || '服务未连接。可重新运行安装包安装网络组件。' }}</p>
-          <button type="button" class="small" @click="retry">重试</button>
-        </div>
+        <NetworkService :draft-enabled="draft.network" />
         <div class="control">
           <span
             >网站统计 · {{ webModes[draft.web.mode]

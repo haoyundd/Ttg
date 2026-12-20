@@ -13,6 +13,7 @@ import {
 import PanelBox from '../components/PanelBox.vue'
 import AppTable from '../components/AppTable.vue'
 import SpeedMonitor from '../components/SpeedMonitor.vue'
+import NetworkService from '../components/NetworkService.vue'
 import TrendChart from '../components/TrendChart.vue'
 import { bytes, duration, percent, sum } from '../format'
 import { live, data, total, report, go, retry, networkText, display, showApp, busy } from '../session'
@@ -52,7 +53,7 @@ const missing = computed(() => (coverage.value ? coverage.value.observed - cover
       <span v-if="coverage?.observed"
         >网卡覆盖 {{ percent(coverage.device, coverage.observed) }}% · 分应用覆盖
         {{ percent(coverage.perapp, coverage.observed) }}% · 分应用缺测 {{ duration(missing) }} · 丢失事件
-        {{ coverage.lost }}</span
+        {{ coverage.perapp || coverage.lost ? coverage.lost : '—' }}</span
       >
       <span v-else>本时段无有效采样</span>
       <span class="spacer" />
@@ -66,10 +67,10 @@ const missing = computed(() => (coverage.value ? coverage.value.observed - cover
       >
         <Settings2 />采集设置
       </button>
-      <small v-if="live?.network === 'offline'" class="basis"
-        >{{ live.networkError || '请检查 TtgNetwork 服务和安装目录。' }} 每 10
-        秒自动重试，整机统计继续运行。</small
-      >
+      <small v-if="live?.network === 'offline'" class="basis">
+        整机统计继续运行，每 10 秒重试连接。缺测时段无法补回分应用明细。
+      </small>
+      <NetworkService v-if="live?.network === 'offline'" :draft-enabled="null" />
     </div>
     <PanelBox title="流量额度" caption="BUDGET" :icon="Gauge">
       <template #tools><button class="small" @click="go('settings')">调整额度</button></template>

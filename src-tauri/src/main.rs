@@ -100,6 +100,8 @@ fn main() {
             commands::configure_web,
             commands::toggle,
             commands::retry,
+            commands::network_service_status,
+            commands::repair_network_service,
             commands::adopt_legacy,
             commands::save_file,
             commands::clear_web,

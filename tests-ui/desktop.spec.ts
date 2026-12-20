@@ -69,7 +69,7 @@ async function open(
     }
     const channels = (n: number) => ({
       direct: { rx: Math.floor(n * 0.84), tx: n - Math.floor(n * 0.84) },
-      proxy: { rx: Math.floor(n * 0.54), tx: 12 },
+      proxy: { rx: Math.floor(n * 0.54), tx: n > 0 ? 12 : 0 },
     })
     const row = (screen: number, n: number) => ({
       screen,
@@ -150,6 +150,9 @@ async function open(
       records[2].title = records[0].title
       records[5].title = '很长的标题'.repeat(30)
     }
+    // 用浏览器内存模拟服务状态，不在界面验收中启动服务或产生 UAC 提示。
+    const status = () =>
+      document.documentElement.dataset.serviceStatus ?? (mode === 'offline' ? 'missing' : 'running')
     Object.defineProperty(window, '__TAURI_INTERNALS__', {
       value: {
         metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
@@ -164,6 +167,15 @@ async function open(
           },
         ) {
           if (command === 'config') return JSON.parse(JSON.stringify(config))
+          if (command === 'network_service_status') return status()
+          if (command === 'repair_network_service') {
+            if (Object.keys(args ?? {}).length) throw new Error('不允许传入安装路径或命令')
+            const state = document.documentElement.dataset
+            state.serviceRequests = String(Number(state.serviceRequests ?? 0) + 1)
+            if (state.cancelSetup === 'yes') throw '已取消管理员确认，未更改网络服务。'
+            state.serviceStatus = 'running'
+            return
+          }
           if (command === 'live')
             return {
               today: '2026-12-18',
@@ -181,13 +193,19 @@ async function open(
                       : 'waiting',
               lastWeb: records.length ? start + 69305 : null,
               proxy: true,
-              network: config.prefs.paused ? 'paused' : mode === 'offline' ? 'offline' : 'live',
+              network: !config.prefs.network
+                ? 'disabled'
+                : config.prefs.paused
+                  ? 'paused'
+                  : status() !== 'running'
+                    ? 'offline'
+                    : 'live',
               networkError:
-                mode === 'offline'
-                  ? '未安装 TtgNetwork。请重新运行安装包，保留默认目录并启用分应用网络统计。'
+                status() === 'missing'
+                  ? '未安装 TtgNetwork。请在设置中安装网络服务，无需移动主程序。'
                   : null,
               error: null,
-              apps: empty ? {} : { chrome: channels(8 * MiB) },
+              apps: empty || mode === 'offline' ? {} : { chrome: channels(8 * MiB) },
               rates: empty || config.prefs.paused ? [] : rates,
             }
           if (command === 'report')
@@ -376,8 +394,80 @@ test('服务未连接仍显示整机用量', async ({ page }) => {
   await expect(page.getByText('重新连接')).toBeVisible()
   await expect(page.getByText(/分应用覆盖 0%/)).toBeVisible()
   await expect(page.getByText(/未安装 TtgNetwork/)).toBeVisible()
+  await expect(page.getByText('所选时段缺少分应用采集数据')).toBeVisible()
+  await expect(page.getByText(/丢失事件 —/)).toBeVisible()
+  await expect(page.getByRole('button', { name: '安装网络服务' })).toBeEnabled()
   await expect(page.getByText('8.63 GiB', { exact: true }).first()).toBeVisible()
   await page.screenshot({ path: 'artifacts/preview/offline.png' })
+})
+
+test('流量页只在点击后请求安装，服务恢复不会虚构历史', async ({ page }) => {
+  await open(page, 'offline')
+  await go(page, 2)
+  const root = page.locator('html')
+  await page.getByRole('button', { name: '重新连接' }).click()
+  expect(await root.getAttribute('data-service-requests')).toBeNull()
+  await page.getByRole('button', { name: '安装网络服务' }).click()
+  await expect(root).toHaveAttribute('data-service-requests', '1')
+  await expect(page.locator('.status-strip')).toContainText('分应用采集正常')
+  await expect(page.getByText('所选时段缺少分应用采集数据')).toBeVisible()
+  await expect(page.getByRole('button', { name: '安装网络服务' })).toHaveCount(0)
+})
+
+test('修复网络服务保留设置草稿，取消确认后仍可重试', async ({ page }) => {
+  await open(page, 'offline')
+  await page.evaluate(() => {
+    document.documentElement.dataset.serviceStatus = 'damaged'
+    document.documentElement.dataset.cancelSetup = 'yes'
+  })
+  await go(page, 5)
+  const idle = page.getByRole('spinbutton', { name: /空闲判定/ })
+  await idle.fill('23')
+  await expect(page.getByText(/服务文件缺失/)).toBeVisible()
+  const button = page.getByRole('button', { name: '修复网络服务' })
+  await button.click()
+  await expect(page.getByRole('alert')).toContainText('已取消管理员确认')
+  await expect(button).toBeEnabled()
+  await expect(idle).toHaveValue('23')
+  await page.evaluate(() => {
+    delete document.documentElement.dataset.cancelSetup
+  })
+  await button.click()
+  await expect(page.locator('.network-service')).toContainText('服务已启动')
+  await expect(idle).toHaveValue('23')
+  await expect(page.locator('html')).toHaveAttribute('data-service-requests', '2')
+})
+
+test('服务冲突、组件未校验和受限账户均不提供提权入口', async ({ page }) => {
+  await open(page, 'offline')
+  await go(page, 5)
+  for (const [value, text] of [
+    ['conflict', '同名服务'],
+    ['restricted', '无法查询服务'],
+    ['unverified', '完整安装包'],
+  ]) {
+    await page.evaluate((v) => {
+      document.documentElement.dataset.serviceStatus = v
+    }, value)
+    await page.getByRole('button', { name: '刷新状态' }).click()
+    await expect(page.locator('.network-service')).toContainText(text)
+    await expect(page.getByRole('button', { name: /安装网络服务|修复网络服务/ })).toHaveCount(0)
+  }
+  expect(await page.locator('html').getAttribute('data-service-requests')).toBeNull()
+})
+
+test('采集选项待保存时提示用户，安装成功不擅自开启采集', async ({ page }) => {
+  await open(page, 'offline')
+  await go(page, 5)
+  const checkbox = page.getByRole('checkbox', { name: /分应用网络采集/ })
+  await checkbox.uncheck()
+  const install = page.getByRole('button', { name: '安装网络服务' })
+  await expect(install).toBeDisabled()
+  await page.getByRole('button', { name: '保存设置' }).click()
+  await install.click()
+  await expect(page.locator('.network-service')).toContainText('服务已启动')
+  await expect(checkbox).not.toBeChecked()
+  await expect(page.getByText('分应用采集已关闭').first()).toBeVisible()
 })
 test('空数据状态不伪造测量值', async ({ page }) => {
   await open(page, 'empty')

@@ -1,6 +1,8 @@
 export type Page = 'overview' | 'apps' | 'network' | 'timeline' | 'report' | 'settings' | 'web'
 export type Presence = 'active' | 'idle' | 'off' | 'inputUnknown' | 'displayUnknown'
 export type Channel = 'direct' | 'proxy'
+export type NetworkServiceStatus =
+  'missing' | 'stopped' | 'damaged' | 'disabled' | 'running' | 'conflict' | 'restricted' | 'unverified'
 export interface Rule {
   label: string
   category: string

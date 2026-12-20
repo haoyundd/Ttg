@@ -228,11 +228,19 @@ function context(e: MouseEvent, key: string) {
       :title="
         word || category
           ? '没有符合条件的应用'
-          : network
-            ? '这段时间没有对应流量'
-            : '这段时间还没有应用记录'
+          : network && !hasApps
+            ? '所选时段缺少分应用采集数据'
+            : network
+              ? '这段时间没有对应流量'
+              : '这段时间还没有应用记录'
       "
-      :note="word ? '请尝试其他关键词' : '可切换日期查看其他时间段'"
+      :note="
+        word
+          ? '请尝试其他关键词'
+          : network && !hasApps
+            ? '缺测不代表流量为零，请检查网络服务或切换日期。'
+            : '可切换日期查看其他时间段'
+      "
     />
   </div>
   <div class="pagination row">

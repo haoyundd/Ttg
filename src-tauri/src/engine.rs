@@ -128,7 +128,7 @@ impl Engine {
             "paused"
         } else if self.client.live() {
             "live"
-        } else if self.client.waiting() {
+        } else if self.client.waiting() || self.client.diagnostic().is_none() {
             "connecting"
         } else {
             "offline"
@@ -226,11 +226,16 @@ impl Engine {
         })
     }
 
-    /// 仅重试分应用服务时保留屏幕、硬件网卡基线和过去一分钟的曲线。
+    /// 修复服务后仅重连管道。保留暂停状态、屏幕、网卡基线和过去一分钟的曲线。
+    pub fn reconnect_network(&mut self) {
+        self.client.reset();
+        self.speeds.clear();
+    }
+
+    /// 分应用服务故障不应重新初始化桌面采集器。
     pub fn retry(&mut self) -> Result<()> {
         if self.running() {
-            self.client.reset();
-            self.speeds.clear();
+            self.reconnect_network();
             return Ok(());
         }
         self.disconnect();
@@ -441,6 +446,34 @@ mod tests {
         assert!(engine.step().is_empty());
         assert!(engine.sampler.pending.is_empty());
         assert_eq!(engine.store.last_end()?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn service_repair_preserves_user_controls_and_device_history() -> Result<()> {
+        let root = tempdir()?;
+        let mut engine = Engine::open(root.path().join("v2"))?;
+        for enabled in [false, true] {
+            engine.configure(Settings {
+                started: true,
+                paused: true,
+                network: enabled,
+                ..Settings::default()
+            })?;
+            let bytes = Bytes { rx: 101, tx: 47 };
+            engine.rates.push_back(RatePoint {
+                at: 45,
+                bytes: Some(bytes),
+            });
+            engine.speeds.insert("old".into(), Channels::default());
+            engine.reconnect_network();
+            let live = engine.live();
+            assert!(!live.recording && live.apps.is_empty());
+            assert_eq!(live.network, if enabled { "paused" } else { "disabled" });
+            assert_eq!(live.rates.back().unwrap().bytes, Some(bytes));
+            assert!(engine.store.settings()?.paused);
+            assert_eq!(engine.store.settings()?.network, enabled);
+        }
         Ok(())
     }
 

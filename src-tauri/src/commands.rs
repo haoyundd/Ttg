@@ -212,6 +212,31 @@ pub fn retry(state: State<'_, AppState>) -> Response<()> {
     lock(&state)?.retry().map_err(error)
 }
 
+/// 只读检查由用户打开设置或流量页触发，磁盘校验不占用每秒采样的锁。
+#[tauri::command]
+pub async fn network_service_status() -> Response<ttg_windows::network_setup::Status> {
+    tauri::async_runtime::spawn_blocking(ttg_windows::network_setup::status)
+        .await
+        .map_err(error)
+}
+
+/// 安装和修复共用唯一入口。前端没有传递命令、路径或权限选项的能力。
+#[tauri::command]
+pub async fn repair_network_service(app: AppHandle) -> Response<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        if !lock(&state)?.prefs.started {
+            return Err("请先完成首次设置".into());
+        }
+        // 等待 UAC 确认期间允许用户暂停记录，返回后不改变暂停、开关或其他偏好。
+        ttg_windows::network_setup::install_or_repair().map_err(error)?;
+        lock(&state)?.reconnect_network();
+        Ok(())
+    })
+    .await
+    .map_err(error)?
+}
+
 #[tauri::command]
 pub async fn adopt_legacy(app: AppHandle) -> Response<()> {
     tauri::async_runtime::spawn_blocking(move || {
