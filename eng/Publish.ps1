@@ -62,6 +62,8 @@ try {
         [IO.File]::ReadAllText($checksum).TrimEnd() -cne "$digest  $file") {
         throw '安装包或 SHA-256 校验文件发生变化，已停止发布'
     }
+    # 发布前再次确认验收副本与当前交付目录一致。只核对，不自动补建或替换归档。
+    node.exe eng/candidate.mjs verify $dir (Join-Path $root 'artifacts\candidates')
     Write-Host "已核对 $tag  $revision  $file  $digest"
     if (!$Publish) { return }
     if (!$env:GH_TOKEN -or [string]::IsNullOrWhiteSpace($Notes)) {

@@ -98,4 +98,15 @@ pnpm.cmd tauri dev
 
 调试版使用独立的 `%LOCALAPPDATA%\Ttg\development` 数据目录。测试前先退出已安装版本，避免单实例冲突。完整验证和 NSIS 打包使用 `pwsh -NoProfile -File ./eng/Verify.ps1 -InstallBrowser -Package`。该命令不会安装程序或注册服务。
 
+<details>
+<summary>维护者如何复核候选包与稳定性</summary>
+
+干净提交的完整构建会把安装包、校验文件和 `build.json` 归档至 `artifacts\candidates` 下以完整提交号和摘要命名的目录。`verified=true` 表示构建检查通过，不能据此判断已完成实机升级和长测。`pwsh -NoProfile -File ./eng/Publish.ps1 -Version 0.3.4` 默认仅复核本地交付目录与归档。
+
+在专用 Windows x64 测试账户上，先验收同一份候选包的安装、升级、服务、重启与卸载。完成后安装受测版本、开启采集和分应用服务，再运行 `node eng/stability.mjs "<候选包归档目录>" "<工作树外的已有验收目录>"`。需要 Node.js 24 和 PowerShell 7。命令不会修改系统设置或控制服务。
+
+观测持续 24 小时另加两个边界分钟。请在开头、中段和结束各核对一次前台计时及双向传输，保留纯托盘空闲时段。工具按分钟保存匿名资源计数，结束时只读汇总数据库覆盖与事件丢失情况，进程重启或采样中断时停止。必须人工复核受控样本、缺测原因和资源增长后再决定是否发布。请勿把测试库或私人记录上传到仓库。
+
+</details>
+
 Ttg 自有代码按 [MIT](LICENSE) 许可开放，允许商用和闭源修改，再分发时请保留许可及版权声明。第三方组件按各自许可使用，安装目录的 `Ttg-licenses` 提供离线文本。

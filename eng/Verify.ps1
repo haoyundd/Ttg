@@ -7,6 +7,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $priorPath = $env:Path
 $priorFlags = $env:CARGO_ENCODED_RUSTFLAGS
+$priorStore = $env:pnpm_config_store_dir
 Push-Location -LiteralPath $root
 try {
     # 支持只安装到用户目录、尚未修改系统 PATH 的 rustup。
@@ -17,9 +18,12 @@ try {
         throw '请在 Windows x64 检查桌面应用'
     }
     node.exe eng/check-version.mjs
+    node.exe --test eng/validation.test.mjs
     $revision = git rev-parse --verify HEAD
     $clean = -not (git status --porcelain)
     $cache = Join-Path $root 'artifacts\pnpm-store'
+    # 子命令也复用工程内缓存，避免 pnpm 在不可写的磁盘根目录尝试创建项目记录。
+    $env:pnpm_config_store_dir = $cache
     pnpm.cmd install --frozen-lockfile --store-dir $cache
     if ($InstallBrowser) {
         pnpm.cmd exec playwright install chromium --only-shell
@@ -68,12 +72,20 @@ try {
         $record = [ordered]@{
             version = $version; commit = $revision; verified = [bool]$verified
             name = $name; sha256 = $hash; bytes = (Get-Item -LiteralPath $installer).Length
+            desktopSha256 = (Get-FileHash -LiteralPath (Join-Path $stage 'TtgDesktop.exe')).Hash
+            networkSha256 = (Get-FileHash -LiteralPath (Join-Path $stage 'TtgNetworkSetup.exe')).Hash
         }
         $record | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $destination 'build.json') -Encoding utf8NoBOM
+        if ($verified) {
+            node.exe eng/candidate.mjs archive $destination (Join-Path $root 'artifacts\candidates')
+        } else {
+            Write-Warning '工作区未锁定到单一干净提交，本次构建仅供开发检查，未生成验收归档。'
+        }
         Write-Output "已校验 $name  SHA-256 $hash"
     }
 } finally {
     Pop-Location
     $env:Path = $priorPath
     $env:CARGO_ENCODED_RUSTFLAGS = $priorFlags
+    $env:pnpm_config_store_dir = $priorStore
 }
