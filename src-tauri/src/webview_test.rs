@@ -79,6 +79,11 @@ window.addEventListener('DOMContentLoaded', async () => {
     (await find('.web-choices button','仅记录域名')).click();
     (await find('dialog button','保存网站设置')).click()
     await find('.web-status','仅记录域名')
+    // 非正式安装的测试程序不能获得可点击的提权入口，诊断仍需经真实 IPC 返回。
+    document.title='TTG-STEP-4';
+    (await find('nav button','设置')).click()
+    await find('.network-service','完整安装包')
+    if(document.querySelector('.service-action')) throw Error('unexpected elevation')
     document.title='TTG-OK'
   }catch{document.title='TTG-FAIL'}
 })
@@ -101,7 +106,8 @@ fn webview_round_trip() -> anyhow::Result<()> {
             commands::config,
             commands::live,
             commands::report,
-            commands::configure_web
+            commands::configure_web,
+            commands::network_service_status
         ])
         .setup(move |app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))

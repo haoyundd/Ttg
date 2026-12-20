@@ -241,6 +241,106 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_browser_proxy_and_background_flows_round_trip_to_sqlite() -> Result<()> {
+        use ttg_core::{
+            Adapters, Batch, Context, Flow, Period, Presence, Sample, Sampler, Settings, Window,
+        };
+        use ttg_storage::Store;
+        // 复用回环传输验收的有效载荷，模拟四个进程的内核回调。测试不需要管理员权限。
+        // 两次回调代表同一次代理传输的客户端和出口，不能把它们都加到整机额度。
+        let at = 1_777_777_777;
+        let tally = Mutex::new(Tally::new(vec![8888]));
+        let applications = ["chrome", "msedge", "proxy", "node"];
+        let mut device = Bytes::default();
+        for (pid, port, rx, tx) in [
+            (0, 443, 1_048_576, 262_144),
+            (1, 8888, 2_097_152, 524_288),
+            (2, 443, 2_097_152, 524_288),
+            (3, 443, 3_145_728, 131_072),
+        ] {
+            inject(&tally, TcpIpGuid, 50 + pid, 10, tx, port);
+            inject(&tally, TcpIpGuid, 50 + pid, 11, rx, port);
+            if port == 443 {
+                device += Bytes {
+                    rx: rx.into(),
+                    tx: tx.into(),
+                };
+            }
+        }
+        let payload = tally.lock().unwrap().take(0, vec![8888]).encode()?;
+        let frame = Frame::decode(&payload)?;
+        assert_eq!(frame.rows.len(), 4);
+        let events = frame
+            .rows
+            .into_iter()
+            .map(|row| Flow {
+                at: row.at,
+                app: applications[(row.pid - 50) as usize].into(),
+                bytes: row.traffic,
+            })
+            .collect();
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("flow.db");
+        let prefs = Settings {
+            started: true,
+            paused: false,
+            daily_mib: 8,
+            ..Default::default()
+        };
+        let point = |second, app: &str, bytes| Sample {
+            at: second,
+            tick: second * 1000,
+            live: true,
+            window: Window {
+                app: app.into(),
+                state: Presence::Active,
+            },
+            adapters: Adapters::from([(1, bytes)]),
+        };
+        let mut sampler = Sampler::default();
+        sampler.observe(point(at, "chrome", Bytes::default()), vec![], 0, &prefs);
+        sampler.observe(point(at + 1, "editor", device), events, frame.lost, &prefs);
+        Store::open(&path)?.write(&sampler.pending)?;
+        let store = Store::open(&path)?;
+        let date = chrono::DateTime::from_timestamp(at, 0)
+            .unwrap()
+            .with_timezone(&chrono::Local)
+            .date_naive();
+        let period = Period::new(date, date, 0)?;
+        let report = store.report(&period, &prefs, &Batch::default(), None, false)?;
+        assert_eq!(report.total.net.perapp, 1);
+        assert_eq!(report.total.net.bytes, device);
+        assert_eq!(store.budgets(date, &prefs)?[0].used, device.total());
+        assert_eq!(
+            report.apps["chrome"].contexts[Context::Foreground as usize].direct,
+            Bytes {
+                rx: 1_048_576,
+                tx: 262_144
+            }
+        );
+        assert_eq!(report.apps["msedge"].traffic.direct, Bytes::default());
+        assert_eq!(
+            report.apps["msedge"].traffic.proxy,
+            Bytes {
+                rx: 2_097_152,
+                tx: 524_288
+            }
+        );
+        assert_eq!(
+            report.apps["proxy"].traffic.direct,
+            report.apps["msedge"].traffic.proxy
+        );
+        assert_eq!(
+            report.apps["node"].contexts[Context::Background as usize].direct,
+            Bytes {
+                rx: 3_145_728,
+                tx: 131_072
+            }
+        );
+        Ok(())
+    }
+
+    #[test]
     fn proxy_switch_uses_new_port_without_replaying_old_rows() {
         let tally = Mutex::new(Tally::new(vec![7777]));
         inject(&tally, TcpIpGuid, 51, 10, 2048, 7777);

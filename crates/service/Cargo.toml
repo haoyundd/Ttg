@@ -10,3 +10,7 @@ windows-sys.workspace = true
 anyhow.workspace = true
 windows-service = "0.8"
 tempfile = "3"
+
+[dev-dependencies]
+chrono.workspace = true
+ttg-storage.workspace = true
