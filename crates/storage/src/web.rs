@@ -17,12 +17,13 @@ pub struct WebStat {
     pub last_seen: i64,
 }
 
-/// 旧数据库没有网页授权。即使偏好 JSON 含有同名字段，也不能在升级时自动开启。
+/// 格式 3 没有网页授权和自动检查许可。即使偏好 JSON 含有同名字段，也不能在升级时自动开启。
 pub(super) fn upgrade(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     let mut prefs = read_settings(tx)?;
     tx.execute_batch(include_str!("web.sql"))?;
-    if prefs.web != WebSettings::default() {
+    if prefs.web != WebSettings::default() || prefs.auto_updates.is_some() {
         prefs.web = WebSettings::default();
+        prefs.auto_updates = None;
         write_settings(tx, &prefs)?;
     }
     Ok(())

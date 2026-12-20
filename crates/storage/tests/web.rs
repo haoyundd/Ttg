@@ -72,11 +72,12 @@ fn existing_v3_data_upgrades_without_granting_consent() {
     db.execute_batch(r#"INSERT INTO activity VALUES(120,145,1,'chrome');
         INSERT INTO network VALUES(120,100,500,10,10,0,0);
         INSERT INTO metadata VALUES('imported','1');
-        INSERT INTO preferences VALUES(1,'{"started":true,"paused":false,"idleMinutes":9,"web":{"mode":"pages"}}');"#).unwrap();
+        INSERT INTO preferences VALUES(1,'{"started":true,"paused":false,"idleMinutes":9,"autoUpdates":true,"web":{"mode":"pages"}}');"#).unwrap();
     drop(db);
     let store = Store::open(&path).unwrap();
     let prefs = store.settings().unwrap();
     assert_eq!(prefs.web, WebSettings::default());
+    assert_eq!(prefs.auto_updates, None);
     assert_eq!(prefs.idle_minutes, 9);
     assert!(prefs.recording());
     assert_eq!(
