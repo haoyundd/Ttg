@@ -44,6 +44,7 @@ for (const [name, source, field] of [
 // 同时检查实际交给 makensis 的脚本。上游模板或配置发生回退时，不能交付残缺的包。
 const nsis = readFileSync(join('target', 'release', 'nsis', 'x64', 'installer.nsi'), 'utf8')
 const hooks = readFileSync(join('src-tauri', 'windows', 'hooks.nsh'), 'utf8')
+const networkFiles = readFileSync(join('src-tauri', 'windows', 'network-files.nsh'), 'utf8')
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
 assert.ok(nsis.includes('!define VERSION "' + version + '"'), '安装器版本与程序不一致')
 assert.ok(nsis.includes('!define MAINBINARYNAME "TtgDesktop"'), '桌面程序文件名已经改变')
@@ -53,11 +54,13 @@ assert.ok(
   !nsis.includes('/oname=ttg-network.exe') &&
     !hooks.includes('"$INSTDIR\\ttg-network.exe" --') &&
     hooks.includes('!define TTG_NET_DIR "$PROGRAMFILES64\\Ttg"') &&
-    hooks.includes('File "/oname=TtgNetworkSetup.exe"') &&
+    hooks.includes('!insertmacro TtgExtractNetwork') &&
+    networkFiles.includes('File "/oname=TtgNetworkSetup.exe"') &&
     hooks.includes('"TtgDesktopSHA256" "${TTG_DESKTOP_SHA256}"') &&
     hooks.includes('"TtgNetworkSHA256" "${TTG_NETWORK_SHA256}"') &&
     hooks.includes('"${TTG_NET_HELPER}" --remove') &&
-    hooks.includes('Delete "${TTG_NET_HELPER}"'),
+    hooks.includes('!insertmacro TtgRemoveNetworkFiles') &&
+    networkFiles.includes('Delete "${TTG_NET_HELPER}"'),
   '网络服务必须使用系统程序目录中的受保护助手，校验自身和客户端，支持卸载清理',
 )
 assert.ok(

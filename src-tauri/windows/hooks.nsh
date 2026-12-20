@@ -8,23 +8,7 @@ Var TtgWelcome
 !define TTG_NET_HELPER "${TTG_NET_DIR}\TtgNetworkSetup.exe"
 !define TTG_NET_KEY "SYSTEM\CurrentControlSet\Services\TtgNetwork"
 
-; 始终从包内直接释放管理程序。拒绝目录联接，不能从用户可写的主程序位置复制或执行服务镜像。
-!macro TtgExtractNetwork failed
-  ClearErrors
-  CreateDirectory "${TTG_NET_DIR}"
-  IfErrors ${failed}
-  System::Call 'kernel32::GetFileAttributesW(w "${TTG_NET_DIR}") i .r0'
-  IntOp $0 $0 & 0x410
-  StrCmp $0 16 0 ${failed}
-  SetOutPath "${TTG_NET_DIR}"
-  IfErrors ${failed}
-  ; 先移除旧的目录项，防止覆盖硬链接指向的文件。被占用时终止本次安装。
-  IfFileExists "${TTG_NET_HELPER}" 0 +2
-    Delete "${TTG_NET_HELPER}"
-  IfErrors ${failed}
-  File "/oname=TtgNetworkSetup.exe" "${TAURIDIR}\..\target\release\ttg-network.exe"
-  IfErrors ${failed}
-!macroend
+!include "${TAURIDIR}\windows\network-files.nsh"
 
 !macro NSIS_HOOK_PREINSTALL
   ReadRegStr $TtgNetworkImage HKLM "${TTG_NET_KEY}" "ImagePath"
@@ -90,14 +74,7 @@ ttg_un_status:
   StrCmp $1 0 0 ttg_un_failed
 ttg_un_files:
   StrCmp $UpdateMode 1 ttg_un_done
-  SetOutPath "$TEMP"
-  IfFileExists "${TTG_NET_DIR}\*.*" 0 ttg_un_done
-  System::Call 'kernel32::GetFileAttributesW(w "${TTG_NET_DIR}") i .r0'
-  IntOp $0 $0 & 0x410
-  StrCmp $0 16 0 ttg_un_failed
-  Delete "${TTG_NET_DIR}\ttg-network.exe"
-  Delete "${TTG_NET_HELPER}"
-  RMDir "${TTG_NET_DIR}"
+  !insertmacro TtgRemoveNetworkFiles ttg_un_done ttg_un_failed
   Goto ttg_un_done
 ttg_un_failed:
   MessageBox MB_ICONSTOP "无法核对或移除 TtgNetwork。已取消卸载，统计数据和设置保持不变。" /SD IDOK

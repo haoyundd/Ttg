@@ -11,6 +11,11 @@ OutFile "${CHECKDIR}\TtgUpgradeTest.exe"
 !include "Win\RestartManager.nsh"
 !include "..\src-tauri\windows\upgrade.nsh"
 !include "..\src-tauri\windows\network-policy.nsh"
+; 文件分离与卸载测试只在本轮新建的校验目录中运行，绝不调用提取的组件。
+!define TAURIDIR "..\src-tauri"
+!define TTG_NET_DIR "$EXEDIR\模拟系统目录\Ttg"
+!define TTG_NET_HELPER "${TTG_NET_DIR}\TtgNetworkSetup.exe"
+!include "..\src-tauri\windows\network-files.nsh"
 
 !define PRODUCTNAME "Ttg"
 !define MAINBINARYNAME "TtgDesktop"
@@ -117,6 +122,19 @@ Section
   !insertmacro TtgRequireClosed "$EXEDIR\absent.exe" "Ttg"
   !insertmacro TtgRequireClosed "$EXEDIR\inactive.exe" "Ttg"
   ${GetParameters} $4
+  ${If} $4 == "/files"
+    StrCpy $INSTDIR "$EXEDIR\另一个磁盘\有空格的 目录\Ttg"
+    SetOutPath "$INSTDIR"
+    !insertmacro TtgExtractNetwork ttg_test_files_failed
+    SetOutPath "$INSTDIR"
+    IfFileExists "$INSTDIR\TtgNetworkSetup.exe" ttg_test_files_failed
+    IfFileExists "${TTG_NET_HELPER}" 0 ttg_test_files_failed
+  ${ElseIf} $4 == "/cleanup"
+    !insertmacro TtgRemoveNetworkFiles ttg_test_files_failed ttg_test_files_failed
+    IfFileExists "${TTG_NET_HELPER}" ttg_test_files_failed
+    IfFileExists "${TTG_NET_DIR}\ttg-network.exe" ttg_test_files_failed
+    IfFileExists "${TTG_NET_DIR}\keep.txt" 0 ttg_test_files_failed
+  ${EndIf}
   ${If} $4 == "/busy"
     ; 即使静默安装也不能强杀，必须拒绝替换并返回占用错误。
     !insertmacro TtgRequireClosed "$EXEPATH" "Ttg"
@@ -124,4 +142,7 @@ Section
     Quit
   ${EndIf}
   SetErrorLevel 0
+  Quit
+ttg_test_files_failed:
+  SetErrorLevel 49
 SectionEnd

@@ -20,8 +20,20 @@ if ($LASTEXITCODE) { throw '升级规则测试包编译失败' }
 $test = Join-Path $Stage 'TtgUpgradeTest.exe'
 Copy-Item -LiteralPath $test -Destination (Join-Path $Stage 'inactive.exe')
 # 仅启动本脚本生成的无安装动作测试程序，分别验证空闲文件与被占用的文件。
-foreach ($case in @(@{ Arg='/idle'; Exit=0 }, @{ Arg='/busy'; Exit=32 })) {
+foreach ($case in @(@{ Arg='/idle'; Exit=0 }, @{ Arg='/busy'; Exit=32 }, @{ Arg='/files'; Exit=0 }, @{ Arg='/files'; Exit=0 }, @{ Arg='/cleanup'; Exit=0 })) {
+    $dummy = Join-Path $Stage '模拟系统目录\Ttg'
+    if ($case.Arg -eq '/cleanup') {
+        # 普通文本代替服务镜像，同时验证无关文件得以保留。
+        'test' | Set-Content -LiteralPath (Join-Path $dummy 'ttg-network.exe')
+        'preserve' | Set-Content -LiteralPath (Join-Path $dummy 'keep.txt')
+    }
     $result = Start-Process -FilePath $test -ArgumentList $case.Arg -WindowStyle Hidden -PassThru -Wait
     if ($result.ExitCode -ne $case.Exit) { throw "升级规则验收失败 $($case.Arg)，场景编号 $($result.ExitCode)" }
+    if ($case.Arg -eq '/files') {
+        $helper = (Get-FileHash -LiteralPath (Join-Path $dummy 'TtgNetworkSetup.exe')).Hash
+        if ($helper -cne (Get-FileHash -LiteralPath (Join-Path $Stage 'TtgNetworkSetup.exe')).Hash) {
+            throw '模拟目录的管理程序与实际发布包不匹配'
+        }
+    }
 }
 Write-Host '已验证安装、升级、修复、降级、异常记录、文件占用以及自定义目录下网络服务的安装选择'

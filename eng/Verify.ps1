@@ -50,7 +50,8 @@ try {
         if (-not (Test-Path -LiteralPath $sevenZip)) { throw '需要 7-Zip 校验 NSIS 包内容' }
         $stage = Join-Path $root ('artifacts\checks\' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $stage | Out-Null
-        & $sevenZip e $installer "-o$stage" TtgDesktop.exe TtgNetworkSetup.exe -y
+        # 7-Zip 会保留 NSIS 的符号目录。精确匹配还能防止助手意外回到自定义主程序目录。
+        & $sevenZip e $installer "-o$stage" TtgDesktop.exe '$PROGRAMFILES64\Ttg\TtgNetworkSetup.exe' -y
         node.exe eng/check-package.mjs $stage $installer
         & (Join-Path $PSScriptRoot 'Test-Upgrade.ps1') -Stage $stage
         $destination = Join-Path $root "artifacts\$version"
