@@ -40,6 +40,7 @@ export interface Settings {
   dailyMib: number
   monthlyMib: number
   network: boolean
+  autoUpdates: boolean | null
   rules: Record<string, Rule>
 }
 export interface Config {
@@ -108,7 +109,18 @@ export interface Data {
   budgets: Budget[]
   icons: Record<string, string>
 }
+export interface Release {
+  version: string
+  notes: string
+}
 export interface Live {
+  updates: {
+    attempted: number | null
+    checking: boolean
+    succeeded: boolean
+    unavailable: boolean
+    pending: Release | null
+  }
   webStatus: 'off' | 'paused' | 'waiting' | 'observed' | 'skipped' | 'unavailable'
   lastWeb: number | null
   recording: boolean

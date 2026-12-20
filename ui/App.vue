@@ -51,6 +51,7 @@ import Settings from './pages/Settings.vue'
 import Web from './pages/Web.vue'
 import AppDetail from './pages/AppDetail.vue'
 import Welcome from './pages/Welcome.vue'
+import UpdatePrompts from './components/UpdatePrompts.vue'
 
 const pages = {
   overview: {
@@ -180,6 +181,7 @@ onBeforeUnmount(() => {
       <i class="grip" :class="{ loading }" />
     </footer>
     <Welcome v-if="cfg && !cfg.prefs.started && !welcome.preview" />
+    <UpdatePrompts v-if="cfg?.prefs.started" />
     <AppDetail v-if="detail" :key="detail" />
     <div v-if="toast" role="status" class="toast raised">{{ toast }}</div>
   </div>

@@ -18,6 +18,7 @@ fn seed(engine: &mut Engine) -> anyhow::Result<()> {
     let prefs = &mut engine.prefs;
     prefs.started = true;
     prefs.network = false;
+    prefs.auto_updates = Some(false);
     prefs.paused = false;
     prefs.web.mode = WebMode::Pages;
     engine.store.save_settings(prefs)?;
@@ -84,6 +85,12 @@ window.addEventListener('DOMContentLoaded', async () => {
     (await find('nav button','设置')).click()
     await find('.network-service','完整安装包')
     if(document.querySelector('.service-action')) throw Error('unexpected elevation')
+    // 使用真实设置表单提交一次联网选择。测试没有调度线程，绝不会发起网络请求。
+    const updates = [...document.querySelectorAll('label')].find(el => el.textContent.includes('自动检查新版'))
+    updates.querySelector('input').click();
+    (await find('button','保存设置')).click()
+    // 上一次网站保存的提示可能尚未消失，必须等当前偏好从 Rust 回读。
+    await find('.control small','等待首次检查')
     document.title='TTG-OK'
   }catch{document.title='TTG-FAIL'}
 })
@@ -106,6 +113,7 @@ fn webview_round_trip() -> anyhow::Result<()> {
             commands::config,
             commands::live,
             commands::report,
+            commands::configure,
             commands::configure_web,
             commands::network_service_status
         ])
@@ -143,6 +151,7 @@ fn webview_round_trip() -> anyhow::Result<()> {
     assert!(ok.load(Ordering::Acquire), "页面或命令调用失败");
     let settings = Store::open(&path.join("usage.db"))?.settings()?;
     assert_eq!(settings.web.mode, WebMode::Sites);
+    assert_eq!(settings.auto_updates, Some(true));
     assert!(settings.paused);
     Ok(())
 }

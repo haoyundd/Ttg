@@ -12,6 +12,7 @@ async function begin() {
   await save(
     { ...prefs.value, started: true, paused: false, network: welcome.value.network },
     cfg.value?.startupUnavailable ? null : welcome.value.autostart,
+    welcome.value.autoUpdates,
   )
 }
 function preview() {
@@ -45,6 +46,10 @@ function preview() {
       ><span>统计分应用流量<small>需安装可选网络服务。服务不可用时仍可统计整机流量。</small></span
       ><input v-model="welcome.network" type="checkbox"
     /></label>
+    <label class="control">
+      <span>自动检查新版<small>每天最多访问一次 GitHub，不上传统计数据。新版由你手动安装。</small></span>
+      <input v-model="welcome.autoUpdates" type="checkbox" />
+    </label>
     <div v-if="cfg?.canImport" class="legacy row">
       <ArchiveRestore /><span
         >发现旧版记录 · 0.1.x<small>可在开始前导入一次，原库保持不变。请先退出旧版。</small></span
@@ -52,8 +57,16 @@ function preview() {
     </div>
     <div v-else-if="welcome.imported" class="row legacy"><Database />历史记录与设置已校验并导入。</div>
     <div class="dialog-actions row">
-      <button class="flat" :disabled="busy" @click="getCurrentWindow().close()">稍后</button
-      ><span class="spacer" />
+      <button class="flat" :disabled="busy" @click="getCurrentWindow().close()">稍后</button>
+      <button
+        class="flat"
+        :disabled="busy"
+        title="在浏览器中查看 GitHub 最新发布"
+        @click="action(() => invoke('open_releases'))"
+      >
+        查看新版
+      </button>
+      <span class="spacer" />
       <button :disabled="busy" @click="preview">先看看</button>
       <button class="primary" :disabled="busy" @click="begin">开始记录<ArrowRight /></button>
     </div>

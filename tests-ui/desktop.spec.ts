@@ -9,6 +9,9 @@ async function open(
   page: Page,
   mode:
     | 'fresh'
+    | 'upgraded'
+    | 'newRelease'
+    | 'updateError'
     | 'history'
     | 'webHistory'
     | 'webDuplicates'
@@ -55,7 +58,11 @@ async function open(
       startupBlocked: false,
       prefs: {
         started: mode !== 'fresh',
-        paused: mode === 'fresh',
+        paused: mode === 'fresh' || mode === 'upgraded',
+        autoUpdates:
+          mode === 'fresh' || mode === 'upgraded'
+            ? null
+            : mode === 'newRelease' || mode === 'updateError',
         closeToTray: true,
         dayStart: 0,
         idleMinutes: 5,
@@ -162,11 +169,28 @@ async function open(
             query: Query
             prefs: Settings
             autostart: boolean | null
+            autoUpdates: boolean | null
+            enabled: boolean
+            version: string
             web: WebSettings
             host: string | null
           },
         ) {
           if (command === 'config') return JSON.parse(JSON.stringify(config))
+          const state = document.documentElement.dataset
+          if (command === 'choose_updates') {
+            if (state.failSave === 'yes') throw new Error('模拟保存失败')
+            state.choice = String(args.enabled)
+            config.prefs.autoUpdates = args.enabled
+            return
+          }
+          if (command === 'acknowledge_update' || command === 'open_version') {
+            if (Object.keys(args).join() !== 'version' || args.version !== '0.3.10')
+              throw new Error('只能指定提醒版本')
+            if (command === 'open_version') state.openVersion = args.version
+            else state.updateSeen = String(Number(state.updateSeen ?? 0) + 1)
+            return
+          }
           if (command === 'network_service_status') return status()
           if (command === 'repair_network_service') {
             if (Object.keys(args ?? {}).length) throw new Error('不允许传入安装路径或命令')
@@ -178,6 +202,19 @@ async function open(
           }
           if (command === 'live')
             return {
+              updates: {
+                attempted: config.prefs.autoUpdates ? start + 64000 : null,
+                succeeded: mode !== 'updateError',
+                unavailable: false,
+                checking: false,
+                pending:
+                  mode === 'newRelease' && !state.updateSeen
+                    ? {
+                        version: '0.3.10',
+                        notes: '更新说明\n<img src=x onerror="alert(1)">\n[点击](https://example.org)',
+                      }
+                    : null,
+              },
               today: '2026-12-18',
               now: start + 70100,
               started: config.prefs.started,
@@ -260,7 +297,11 @@ async function open(
           }
           if (command === 'configure') {
             if (mode === 'restricted' && args.autostart !== null) throw new Error('不应修改启动项')
+            if (state.failSave === 'yes') throw new Error('模拟保存失败')
+            const choice = args.autoUpdates ?? config.prefs.autoUpdates
             config.prefs = JSON.parse(JSON.stringify(args.prefs))
+            config.prefs.autoUpdates = choice
+            state.submitted = String(args.autoUpdates)
             if (args.autostart !== null) config.autostart = args.autostart
             return
           }
@@ -290,6 +331,86 @@ async function open(
   await expect(page.locator('.chart svg').first()).toBeVisible()
 }
 const pages = ['概览', '应用', '流量', '时间轴', '报告', '设置', '网站']
+test('新装联网默认关闭，预览和保存失败不授权，手动入口可用', async ({ page }) => {
+  await open(page, 'fresh')
+  const dialog = page.getByRole('dialog')
+  const root = page.locator('html')
+  const choice = dialog.getByRole('checkbox', { name: /自动检查新版/ })
+  await expect(choice).not.toBeChecked()
+  await dialog.getByText('查看新版').click()
+  await expect(root).toHaveAttribute('data-open-target', 'open_releases')
+  await choice.check()
+  await dialog.getByText('先看看').click()
+  await expect(root).not.toHaveAttribute('data-submitted')
+  await page.getByRole('button', { name: '首次设置' }).click()
+  await expect(choice).toBeChecked()
+  await root.evaluate((el) => el.setAttribute('data-fail-save', 'yes'))
+  await dialog.getByText('开始记录').click()
+  await expect(dialog).toContainText('模拟保存失败')
+  await expect(root).not.toHaveAttribute('data-submitted')
+  await root.evaluate((el) => el.removeAttribute('data-fail-save'))
+  await dialog.getByText('开始记录').click()
+  await expect(dialog).not.toBeVisible()
+  await expect(root).toHaveAttribute('data-submitted', 'true')
+})
+
+test('旧版首次选择不改变暂停，拒绝后可在设置单独开启和关闭', async ({ page }) => {
+  await open(page, 'upgraded')
+  const dialog = page.getByRole('dialog')
+  const root = page.locator('html')
+  await expect(dialog).toContainText('每 24 小时')
+  await page.screenshot({ path: 'artifacts/preview/update-choice.png' })
+  await dialog.getByText('暂不开启').click()
+  await expect(root).toHaveAttribute('data-choice', 'false')
+  await expect(dialog).not.toBeVisible()
+  await expect(page.locator('.state')).toContainText('已暂停')
+  await go(page, 5)
+  const choice = page.getByRole('checkbox', { name: /自动检查新版/ })
+  const submit = page.getByRole('button', { name: '保存设置' })
+  await expect(choice).not.toBeChecked()
+  await choice.check()
+  await submit.click()
+  await expect(root).toHaveAttribute('data-submitted', 'true')
+  await submit.click()
+  await expect(root).toHaveAttribute('data-submitted', 'null')
+  await choice.uncheck()
+  await submit.click()
+  await expect(root).toHaveAttribute('data-submitted', 'false')
+  await expect(page.locator('.state')).toContainText('已暂停')
+})
+
+test('最小化期间不确认已读，恢复后纯文本展示一次，只提交版本号', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+  })
+  await open(page, 'newRelease')
+  const root = page.locator('html')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(root).not.toHaveAttribute('data-update-seen')
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('v0.3.10')
+  await expect(dialog).toContainText('<img src=x')
+  await expect(dialog.locator('.release-notes img, .release-notes a')).toHaveCount(0)
+  await expect(root).toHaveAttribute('data-update-seen', '1')
+  await dialog.getByText('前往发布页').click()
+  await expect(root).toHaveAttribute('data-open-version', '0.3.10')
+  await go(page, 2)
+  await expect(dialog).toHaveCount(0)
+  await expect(root).toHaveAttribute('data-update-seen', '1')
+})
+
+test('检查失败仅在设置显示，手动发布页仍可打开', async ({ page }) => {
+  await open(page, 'updateError')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await go(page, 5)
+  await expect(page.getByText(/上次检查未完成/)).toBeVisible()
+  await page.getByRole('button', { name: '查看新版' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-open-target', 'open_releases')
+})
 const titles = ['使用概览', '应用统计', '网络流量', '时间轴', '使用报告', '设置', '网站统计']
 async function go(page: Page, i: number) {
   await page.locator('nav').getByRole('button', { name: pages[i], exact: true }).click()
@@ -343,6 +464,7 @@ test('首次预览不写设置、可返回引导且保留导入机会和勾选�
   await expect(dialog.getByText('导入旧记录')).toBeVisible()
   await dialog.getByText('开始记录').click()
   await expect(dialog).not.toBeVisible()
+  await expect(page.locator('html')).toHaveAttribute('data-submitted', 'false')
   await expect(page.locator('.preferences input[type="checkbox"]').first()).not.toBeChecked()
 })
 test('首次选择可导入并取消登录启动', async ({ page }) => {

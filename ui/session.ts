@@ -4,7 +4,13 @@ import type { Browser, Config, Data, Live, Page, Query, Row, Rule, Settings } fr
 import { shift } from './format'
 
 // 首次预览只切换前端界面。保留用户勾选，确认开始前不写设置、不创建自启动项。
-export const welcome = ref({ preview: false, autostart: true, network: true, imported: false })
+export const welcome = ref({
+  preview: false,
+  autostart: true,
+  network: true,
+  imported: false,
+  autoUpdates: false,
+})
 export const page = ref<Page>('overview')
 export const webBrowser = ref<Browser | ''>('')
 export const range = ref<'today' | 'yesterday' | 'week' | 'month' | 'custom'>('today')
@@ -197,9 +203,13 @@ export async function action(fn: () => Promise<unknown>, message?: string) {
     busy.value = false
   }
 }
-// 未操作登录启动开关时传 null，防止修改别名或额度时重写用户的系统设置。
-export async function save(settings: Settings, autostart: boolean | null = null) {
-  return action(() => invoke('configure', { prefs: settings, autostart }), '设置已保存')
+// 只有首次引导和实际修改开关时才提交授权。别名、额度等普通修改不携带联网选择。
+export async function save(
+  settings: Settings,
+  autostart: boolean | null = null,
+  autoUpdates: boolean | null = null,
+) {
+  return action(() => invoke('configure', { prefs: settings, autostart, autoUpdates }), '设置已保存')
 }
 export async function saveRule(key: string, rule: Rule) {
   if (!prefs.value) return false

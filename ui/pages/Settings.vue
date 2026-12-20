@@ -19,6 +19,7 @@ import NetworkService from '../components/NetworkService.vue'
 import { webModes } from '../web'
 import {
   cfg,
+  live,
   welcome,
   prefs,
   busy,
@@ -35,7 +36,18 @@ const editWeb = ref(false)
 const draft = ref<Settings>(structuredClone(prefs.value!))
 const start = ref(cfg.value!.autostart)
 const hidden = computed(() => Object.keys(prefs.value?.rules ?? {}))
-watch(prefs, (current) => {
+// 仅显示检查时间和结果，不将原始请求、错误信息或发布页内容放入状态栏。
+const updateHint = computed(() => {
+  if (draft.value.autoUpdates !== prefs.value?.autoUpdates) return '保存设置后生效'
+  if (!draft.value.autoUpdates) return '仍可点击下方「查看新版」手动查看'
+  const status = live.value?.updates
+  if (status?.unavailable) return '本地检查记录不可用，请手动查看新版'
+  if (status?.checking) return '正在检查 GitHub 上的公开版本…'
+  if (!status?.attempted) return '等待首次检查'
+  const at = new Date(status.attempted * 1000).toLocaleString('zh-CN', { hour12: false })
+  return (status.succeeded ? '上次检查成功 · ' : '上次检查未完成 · ') + at
+})
+watch(prefs, (current, previous) => {
   if (!current) return
   if (current.started && !draft.value.started) {
     reset()
@@ -44,6 +56,8 @@ watch(prefs, (current) => {
   // 后台暂停、备份和单条应用规则的修改不应覆盖尚未提交的偏好。
   draft.value = {
     ...draft.value,
+    autoUpdates:
+      previous?.autoUpdates === current.autoUpdates ? draft.value.autoUpdates : current.autoUpdates,
     rules: current.rules,
     web: current.web,
     started: current.started,
@@ -52,7 +66,8 @@ watch(prefs, (current) => {
 })
 async function submit() {
   const changed = !cfg.value?.startupUnavailable && start.value !== cfg.value?.autostart
-  if (await save(draft.value, changed ? start.value : null)) reset()
+  const consent = draft.value.autoUpdates === prefs.value?.autoUpdates ? null : draft.value.autoUpdates
+  if (await save(draft.value, changed ? start.value : null, consent)) reset()
 }
 function reset() {
   draft.value = structuredClone(prefs.value!)
@@ -150,6 +165,13 @@ function clear() {
         <p v-else class="note">在应用详情中配置别名、分类、隐藏或流量额度。</p>
       </PanelBox>
       <PanelBox title="本地数据" caption="STORAGE" :icon="Database">
+        <label class="control">
+          <span
+            >自动检查新版<small>每天最多访问一次 GitHub，不上传统计数据。手动安装。</small>
+            <small aria-live="polite">{{ updateHint }}</small>
+          </span>
+          <input v-model="draft.autoUpdates" type="checkbox" />
+        </label>
         <div class="control">
           <span>备份统计数据库<small>包含当前设置和已有网站记录，请妥善保管</small></span
           ><button type="button" class="small" :disabled="busy" @click="saveFile(true)">
