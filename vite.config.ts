@@ -6,6 +6,8 @@ export default defineConfig({
   clearScreen: false,
   server: { watch: { ignored: ['**/src-tauri/**', '**/artifacts/**', '**/target/**'] } },
   build: {
+    // Vite 按实际进入产物的模块生成清单，打包时再加上组件单独提供的 NOTICE。
+    license: { fileName: '.vite/licenses.json' },
     target: 'es2022',
     rollupOptions: {
       output: {

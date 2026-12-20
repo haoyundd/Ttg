@@ -31,6 +31,8 @@ try {
     pnpm.cmd build
     pnpm.cmd test
     if ($Package) {
+        # 打包使用 Vite 实际输出清单和当前锁定的 Windows 依赖图，缺失许可时停止。
+        node.exe eng/prepare-notices.mjs
         # 服务镜像单独构建。安装包只内置固定位置的安装助手，验收流程不会注册服务。
         & (Join-Path $PSScriptRoot 'Prepare-Installer.ps1')
         # 即便剥离符号，Rust 的 panic 位置仍会保留依赖源码路径。只对发布构建匿名化，兼容含空格的 Windows 路径。
@@ -51,7 +53,8 @@ try {
         $stage = Join-Path $root ('artifacts\checks\' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $stage | Out-Null
         # 7-Zip 会保留 NSIS 的符号目录。精确匹配还能防止助手意外回到自定义主程序目录。
-        & $sevenZip e $installer "-o$stage" TtgDesktop.exe '$PROGRAMFILES64\Ttg\TtgNetworkSetup.exe' -y
+        & $sevenZip e $installer "-o$stage" TtgDesktop.exe '$PROGRAMFILES64\Ttg\TtgNetworkSetup.exe' `
+            'Ttg-licenses\LICENSE.txt' 'Ttg-licenses\THIRD-PARTY-NOTICES.txt' 'Ttg-licenses\Rust-Std-Notices.html' -y
         node.exe eng/check-package.mjs $stage $installer
         & (Join-Path $PSScriptRoot 'Test-Upgrade.ps1') -Stage $stage
         $destination = Join-Path $root "artifacts\$version"

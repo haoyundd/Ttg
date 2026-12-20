@@ -46,6 +46,42 @@ const nsis = readFileSync(join('target', 'release', 'nsis', 'x64', 'installer.ns
 const hooks = readFileSync(join('src-tauri', 'windows', 'hooks.nsh'), 'utf8')
 const networkFiles = readFileSync(join('src-tauri', 'windows', 'network-files.nsh'), 'utf8')
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
+// 既核对磁盘上的原文也核对解包后的实际字节，漏装、版本错配、卸载遗漏都禁止交付。
+for (const [name, source] of [
+  ['LICENSE.txt', 'LICENSE'],
+  ['THIRD-PARTY-NOTICES.txt', 'src-tauri/gen/THIRD-PARTY-NOTICES.txt'],
+  ['Rust-Std-Notices.html', 'src-tauri/gen/Rust-Std-Notices.html'],
+]) {
+  const actual = readFileSync(join(stage, name))
+  checkLocalPaths(actual, name)
+  assert.ok(actual.equals(readFileSync(source)), name + ' 未按原文交付')
+  const resource = 'Ttg-licenses\\' + name
+  assert.ok(
+    nsis.includes('/oname=' + resource) &&
+      nsis
+        .split('\n')
+        .some((line) => line.trim().startsWith('Delete "$INSTDIR\\') && line.includes(resource)),
+    name + ' 未配置对应的安装和卸载规则',
+  )
+}
+const notices = readFileSync(join(stage, 'THIRD-PARTY-NOTICES.txt'), 'utf8')
+for (const required of [
+  'Apache ECharts',
+  'The Apache Software Foundation',
+  'Mike Bostock',
+  'Lucide Contributors',
+  'Bill Avery',
+  'Microsoft.Web.WebView2',
+  'The Rust Standard Library',
+  'MPL-2.0',
+  'SQLite',
+  'nsis_tauri_utils 0.6.1',
+]) {
+  assert.ok(notices.includes(required), '缺少组件声明 ' + required)
+}
+assert.ok(nsis.includes('nsis_tauri_utils-0.6.1'), '请复核安装器插件的许可证')
+assert.ok(!/RMDir[^\r\n]*\/r\s+[^\r\n]*Ttg-licenses/i.test(nsis), '不得递归删除许可目录')
+console.log('已核对 MIT、第三方许可、Rust 标准库声明及安装卸载规则')
 assert.ok(nsis.includes('!define VERSION "' + version + '"'), '安装器版本与程序不一致')
 assert.ok(nsis.includes('!define MAINBINARYNAME "TtgDesktop"'), '桌面程序文件名已经改变')
 assert.ok(nsis.includes('!define INSTALLMODE "perMachine"'), '安装范围已经改变')

@@ -4,6 +4,11 @@
   },
   "bundle": {
     "active": true,
+    "resources": {
+      "../LICENSE": "Ttg-licenses/LICENSE.txt",
+      "./gen/THIRD-PARTY-NOTICES.txt": "Ttg-licenses/THIRD-PARTY-NOTICES.txt",
+      "./gen/Rust-Std-Notices.html": "Ttg-licenses/Rust-Std-Notices.html"
+    },
     "windows": {
       "allowDowngrades": false,
       "nsis": {
