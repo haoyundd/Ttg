@@ -5,6 +5,9 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 # 使用刚构建正式安装包的 Tauri 工具目录。测试程序不读写系统安装记录、不运行桌面端或服务。
 $installer = Get-Content -Raw -LiteralPath (Join-Path $root 'target\release\nsis\x64\installer.nsi')
+# 以本次打包的目标版本验证升级，避免一直测试旧版安装器的修复分支。
+$version = [regex]::Match($installer, '(?m)^!define VERSION "(\d+\.\d+\.\d+)"').Groups[1].Value
+if (-not $version) { throw '未识别到本次安装包的版本' }
 $plugins = [regex]::Match($installer, '(?m)^!addplugindir "([^"]+nsis_tauri_utils-[^"]+)"').Groups[1].Value
 if (-not $plugins -or !(Test-Path -LiteralPath (Join-Path $plugins 'nsis_tauri_utils.dll'))) {
     throw '找不到与安装器一致的 NSIS 版本比较插件'
@@ -12,7 +15,7 @@ if (-not $plugins -or !(Test-Path -LiteralPath (Join-Path $plugins 'nsis_tauri_u
 $tools = [IO.Path]::GetFullPath((Join-Path $plugins '..\..\..\..'))
 $compiler = Join-Path $tools 'NSIS-3.13\makensis.exe'
 if (!(Test-Path -LiteralPath $compiler)) { throw '请核对 Tauri CLI 的 NSIS 版本' }
-& $compiler /V2 /INPUTCHARSET UTF8 "/DPLUGINPATH=$plugins" "/DCHECKDIR=$Stage" (Join-Path $PSScriptRoot 'upgrade-test.nsi')
+& $compiler /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DPLUGINPATH=$plugins" "/DCHECKDIR=$Stage" (Join-Path $PSScriptRoot 'upgrade-test.nsi')
 if ($LASTEXITCODE) { throw '升级规则测试包编译失败' }
 $test = Join-Path $Stage 'TtgUpgradeTest.exe'
 Copy-Item -LiteralPath $test -Destination (Join-Path $Stage 'inactive.exe')

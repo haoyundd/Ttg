@@ -14,7 +14,6 @@ OutFile "${CHECKDIR}\TtgUpgradeTest.exe"
 !define PRODUCTNAME "Ttg"
 !define MAINBINARYNAME "TtgDesktop"
 !define MANUFACTURER "Ttg"
-!define VERSION "0.3.1"
 Var ExistingVersion
 Var VersionCompareResult
 Var WixSearchResult
@@ -49,8 +48,10 @@ Section
   !insertmacro Installed "C:\Program Files\Ttg" "0.3.0"
   !insertmacro CheckAction upgrade 12
   !insertmacro Installed "E:\统计 软件\Ttg" "0.3.1"
+  !insertmacro CheckAction upgrade 27
+  !insertmacro Installed "E:\统计 软件\Ttg" "${VERSION}"
   !insertmacro CheckAction repair 13
-  StrCpy $ExistingVersion "0.10.0"
+  StrCpy $ExistingVersion "65535.65535.65535"
   !insertmacro CheckAction downgrade 14
   StrCpy $ExistingVersion "0.2.0"
   StrCpy $INSTDIR "E:\Ttg"
