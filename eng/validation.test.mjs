@@ -19,9 +19,10 @@ test('绑定构建记录、安装包和校验文件，归档被修改后不能�
   const base = join(dir, 'candidates')
   const content = Buffer.from('synthetic candidate for local checks')
   const hash = createHash('sha256').update(content).digest('hex').toUpperCase()
-  const name = 'Ttg_0.3.4_x64-setup.exe'
+  const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
+  const name = `Ttg_${version}_x64-setup.exe`
   const info = {
-    version: '0.3.4',
+    version,
     commit: 'e'.repeat(40),
     verified: true,
     sha256: hash,

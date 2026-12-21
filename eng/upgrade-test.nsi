@@ -104,6 +104,13 @@ Section
   !insertmacro Installed "E:\统计 软件\Ttg" "0.3.3"
   !insertmacro CheckAction upgrade 55
   !insertmacro CheckLegacy "E:\统计 软件\Ttg" 56
+  ; 0.3.4 候选版已经将网络管理程序分离，正常升级不重新标记主程序目录。
+  !insertmacro Installed "E:\统计 软件\Ttg" "0.3.4"
+  !insertmacro CheckAction upgrade 61
+  !insertmacro CheckLegacy "" 62
+  StrCpy $TtgNetworkPrior "previous"
+  !insertmacro CheckNetwork skip 63
+  StrCpy $TtgNetworkPrior ""
   !insertmacro Installed "E:\统计 软件\Ttg" "${VERSION}"
   !insertmacro CheckAction repair 13
   !insertmacro CheckLegacy "" 57

@@ -209,13 +209,15 @@ mod tests {
         let mut log = UpdateLog::default();
         let mut seen = vec![];
         assert!(numbers("0.3.10") > numbers("0.3.5"));
-        // 保留 0.3.4 公开试用时的用例；日后发版仍需验证相同的大小关系。
-        let (first, second) = if CURRENT == "0.3.4" {
-            ("0.3.5", "0.3.10")
+        // 旧公开版、内部候选版和当前版本均不应触发升级提示，未来版本按数值比较。
+        let (first, second) = if CURRENT == "0.3.5" {
+            ("0.3.6", "0.3.10")
         } else {
             ("999.0.5", "999.0.10")
         };
-        for v in ["0.3.1", CURRENT, first, first, second, first] {
+        for v in [
+            "0.3.1", "0.3.3", "0.3.4", CURRENT, first, first, second, first,
+        ] {
             log.complete(parsed(sample(v)).unwrap());
             log = serde_json::from_slice(&serde_json::to_vec(&log).unwrap()).unwrap();
             if log.pending().is_some() {
