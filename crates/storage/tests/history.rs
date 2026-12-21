@@ -118,6 +118,79 @@ fn measured_device_and_proxy_remain_distinct() {
     assert_eq!(r.total.net.bytes.tx, 100);
     assert_eq!(r.total.traffic.proxy.tx, 3);
 }
+/// 跨越旧的 4096 行读取边界，逐项核对遮盖、两种计量通道、应用筛选和同分钟待提交数据。
+#[test]
+fn streaming_report_preserves_channels_and_pending_minutes() {
+    let (_dir, mut store) = setup();
+    let day = period();
+    let mut prefs = Settings::default();
+    prefs.rules.insert(
+        "b".into(),
+        Rule {
+            hidden: true,
+            ..Rule::default()
+        },
+    );
+    let mut batch = Batch::default();
+    for i in 0..1200 {
+        let at = day.span.start + i * 60;
+        batch.minutes.insert(
+            at,
+            Minute {
+                observed: 50,
+                device: 50,
+                perapp: 49,
+                bytes: Bytes { rx: 10, tx: 5 },
+                ..Default::default()
+            },
+        );
+        for key in ["a", "b", PRIVATE, UNKNOWN] {
+            batch.flows.insert(
+                (at, key.into(), Context::Background),
+                Channels {
+                    direct: Bytes { rx: 3, tx: 4 },
+                    proxy: Bytes { rx: 2, tx: 6 },
+                },
+            );
+        }
+    }
+    store.write(&batch).unwrap();
+    let mut pending = Batch::default();
+    let at = day.span.start + 1199 * 60;
+    pending.minutes.insert(
+        at,
+        Minute {
+            observed: 4,
+            device: 4,
+            perapp: 4,
+            bytes: Bytes { rx: 12, tx: 34 },
+            ..Default::default()
+        },
+    );
+    for second in [at, day.span.end, day.span.start - 60] {
+        pending.flows.insert(
+            (second, "a".into(), Context::Foreground),
+            Channels {
+                direct: Bytes { rx: 17, tx: 18 },
+                proxy: Bytes { rx: 19, tx: 20 },
+            },
+        );
+    }
+    let r = store
+        .report(&day, &prefs, &pending, Some("a"), false)
+        .unwrap();
+    assert_eq!(r.apps.len(), 3);
+    assert!(!r.apps.contains_key("b"));
+    assert_eq!(r.apps[PRIVATE].traffic.proxy.tx, 1200 * 2 * 6);
+    assert_eq!(r.apps[UNKNOWN].traffic.direct.rx, 1200 * 3);
+    assert_eq!(r.total.net.perapp, 1200 * 49 + 4);
+    assert_eq!(r.total.net.bytes.rx, 1200 * 10 + 12);
+    assert_eq!(r.total.traffic.direct.rx, 1200 * 4 * 3 + 17);
+    assert_eq!(r.slots[19].values.traffic.proxy.tx, 60 * 6 + 20);
+    assert_eq!(r.slots[19].values.contexts[0].direct.tx, 18);
+    assert_eq!(r.slots[19].values.contexts[1].direct.tx, 60 * 4);
+}
+
 #[test]
 fn rejects_replayed_batch() {
     let (_d, mut s) = setup();

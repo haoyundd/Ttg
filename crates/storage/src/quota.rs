@@ -16,6 +16,17 @@ impl Store {
     /// 额度仅按实际计量来源查询；整机额度不会混入应用或代理链路。
     pub fn budgets(&self, date: NaiveDate, p: &Settings) -> Result<Vec<Budget>> {
         let mut result = Vec::new();
+        // 托盘每次落盘后都会检查提醒。没有有效额度时跳过本地时区转换、周期格式化和数据库访问。
+        if p.daily_minutes == 0
+            && p.daily_mib == 0
+            && p.monthly_mib == 0
+            && !p
+                .rules
+                .values()
+                .any(|r| !r.hidden && (r.daily_mib > 0 || r.monthly_mib > 0))
+        {
+            return Ok(result);
+        }
         let month = date.with_day(1).unwrap();
         let tomorrow = boundary(&Local, date + Days::new(1), p.day_start)?;
         for (monthly, first) in [(false, date), (true, month)] {

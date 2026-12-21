@@ -193,12 +193,16 @@ impl Store {
                     data.activities.clear();
                 }
             }
+            report.add(period, &data, prefs, app, timeline);
+            drop(data);
+            // network / flow 有唯一主键，逐行汇总即可，不再构造和排序临时的分钟、应用映射。
             let mut network = self.db.prepare_cached(
                 "SELECT at,rx,tx,observed,device,perapp,lost FROM network WHERE at>=?1 AND at<?2",
             )?;
             let mut rows = network.query(range)?;
             while let Some(row) = rows.next()? {
-                data.minutes.insert(
+                report.add_minute(
+                    period,
                     row.get(0)?,
                     Minute {
                         bytes: Bytes {
@@ -211,10 +215,6 @@ impl Store {
                         lost: row.get(6)?,
                     },
                 );
-                if data.minutes.len() == 4096 {
-                    report.add(period, &data, prefs, app, timeline);
-                    data = Batch::default();
-                }
             }
             let mut flows = self.db.prepare_cached(
                 "SELECT at,app,context,rx,tx,proxy_rx,proxy_tx FROM flow WHERE at>=?1 AND at<?2",
@@ -227,8 +227,11 @@ impl Store {
                     2 => Context::Away,
                     _ => Context::Unknown,
                 };
-                data.flows.insert(
-                    (row.get(0)?, row.get(1)?, ctx),
+                report.add_flow(
+                    period,
+                    prefs,
+                    app,
+                    (row.get(0)?, row.get_ref(1)?.as_str()?, ctx),
                     Channels {
                         direct: Bytes {
                             rx: row.get(3)?,
@@ -240,16 +243,11 @@ impl Store {
                         },
                     },
                 );
-                if data.flows.len() == 4096 {
-                    report.add(period, &data, prefs, app, timeline);
-                    data = Batch::default();
-                }
             }
         }
         if let Some(transaction) = tx {
             transaction.commit()?;
         }
-        report.add(period, &data, prefs, app, timeline);
         report.add(period, pending, prefs, app, timeline);
         Ok(report)
     }

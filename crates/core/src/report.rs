@@ -212,19 +212,47 @@ impl Report {
             }
         }
         for (&at, &minute) in data.minutes.range(period.span.start..period.span.end) {
-            self.total.net += minute;
-            self.slots[index(at)].values.net += minute;
+            self.add_minute(period, at, minute);
         }
         for ((at, app, ctx), &bytes) in &data.flows {
-            if !(period.span.start..period.span.end).contains(at) {
-                continue;
-            }
-            let key = prefs.mask(app);
-            self.total.flow(*ctx, bytes);
-            if filter.is_none_or(|a| a == key) {
-                self.slots[index(*at)].values.flow(*ctx, bytes);
-            }
-            self.apps.entry(key).or_default().flow(*ctx, bytes);
+            self.add_flow(period, prefs, filter, (*at, app, *ctx), bytes);
+        }
+    }
+
+    /// 已落盘和内存中的同一分钟可以各贡献一部分，通过同一条路径累加。
+    pub fn add_minute(&mut self, period: &Period, at: i64, minute: Minute) {
+        if (period.span.start..period.span.end).contains(&at) {
+            self.total.net += minute;
+            let index = period.slots.partition_point(|s| s.end <= at);
+            self.slots[index].values.net += minute;
+        }
+    }
+
+    /// 每读到一行就更新汇总。应用筛选只影响分时数据，先按当前隐私规则遮盖再归类。
+    pub fn add_flow(
+        &mut self,
+        period: &Period,
+        prefs: &Settings,
+        filter: Option<&str>,
+        (at, app, ctx): (i64, &str, Context),
+        bytes: Channels,
+    ) {
+        if !(period.span.start..period.span.end).contains(&at) {
+            return;
+        }
+        let key = prefs.visible_key(app);
+        self.total.flow(ctx, bytes);
+        if filter.is_none_or(|a| a == key) {
+            let index = period.slots.partition_point(|s| s.end <= at);
+            self.slots[index].values.flow(ctx, bytes);
+        }
+        if let Some(totals) = self.apps.get_mut(key) {
+            totals.flow(ctx, bytes);
+        } else {
+            self.apps
+                .entry(key.to_owned())
+                .or_default()
+                .flow(ctx, bytes);
         }
     }
 }

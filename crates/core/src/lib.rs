@@ -97,10 +97,15 @@ impl Settings {
 
     /// 同时用于落库、展示和导出。隐藏行合并为一个匿名应用。
     pub fn mask(&self, name: &str) -> String {
+        self.visible_key(name).to_owned()
+    }
+
+    /// 流量明细扫描时可直接借用已校验的短名。只有首次进入排行的应用需要分配新字符串。
+    fn visible_key<'a>(&self, name: &'a str) -> &'a str {
         if self.rules.get(name).is_some_and(|r| r.hidden) {
-            PRIVATE.into()
+            PRIVATE
         } else {
-            name.into()
+            name
         }
     }
 
