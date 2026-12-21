@@ -13,7 +13,7 @@ body:
     attributes:
       label: Ttg 和 Windows 版本
       description: 可以在 Ttg 设置页底部看到版本。无需提供用户名、设备名或序列号。
-      placeholder: "例如 Ttg 0.3.4，Windows 11 x64"
+      placeholder: "例如 Ttg 0.3.5，Windows 11 x64"
     validations:
       required: true
   - type: dropdown
