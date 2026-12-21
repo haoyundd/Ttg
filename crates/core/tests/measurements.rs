@@ -210,6 +210,108 @@ fn hidden_mask_before_storage() {
     s.observe(sample(11, 1), vec![flow(10, "reader")], 0, &p);
     assert_eq!(s.pending.activities[0].window.app, PRIVATE);
     assert_eq!(s.pending.flows.keys().next().unwrap().1, PRIVATE);
+    s.observe(sample(13, 3), vec![], 0, &p);
+    let (seconds, rates) = s.app_rates();
+    assert_eq!(seconds, 1);
+    assert_eq!(rates.len(), 1);
+    assert_eq!(rates[PRIVATE].proxy.rx, 10);
+}
+
+/// 一帧含多个事件秒、两个通道、已过窗及未来事件，累计用量与实时均速分别验算。
+#[test]
+fn app_rates_use_event_time_not_arrival_time() {
+    let mut s = Sampler::default();
+    for at in 57..=62 {
+        s.observe(sample(at, 0), vec![], 0, &prefs());
+    }
+    let events = [56, 57, 58, 59, 60, 61, 62, 63, 64]
+        .into_iter()
+        .map(|at| flow(at, "reader"))
+        .chain([flow(59, "once")])
+        .collect();
+    s.observe(sample(63, 3), events, 0, &prefs());
+    let (seconds, rates) = s.app_rates();
+    assert_eq!(seconds, 3);
+    assert_eq!(rates["reader"], flow(58, "reader").bytes);
+    assert_eq!(rates["once"].direct, Bytes { rx: 7, tx: 10 });
+    assert_eq!(rates["once"].proxy, Bytes { rx: 3, tx: 0 });
+    assert_eq!(
+        s.pending.flows[&(0, "reader".into(), Context::Foreground)]
+            .direct
+            .rx,
+        60
+    );
+    assert_eq!(
+        s.pending.flows[&(60, "reader".into(), Context::Foreground)]
+            .proxy
+            .rx,
+        40
+    );
+    s.observe(sample(66, 8), vec![flow(58, "late")], 0, &prefs());
+    assert_eq!(
+        s.app_rates().1,
+        std::collections::BTreeMap::from([("reader".into(), flow(61, "reader").bytes)])
+    );
+    assert_eq!(
+        s.pending.flows[&(0, "late".into(), Context::Background)]
+            .direct
+            .tx,
+        30
+    );
+    s.observe(sample(69, 9), vec![], 0, &prefs());
+    assert_eq!(s.app_rates(), (3, Default::default()));
+}
+
+/// 首次连接的等待秒可收到真实流量，但不凭此假定这一整秒都已覆盖。
+#[test]
+fn confirmed_request_recovers_only_its_own_first_events() {
+    let mut s = Sampler::default();
+    let mut waiting = sample(100, 2);
+    waiting.live = false;
+    s.observe(waiting, vec![], 0, &prefs());
+    s.confirm_network(100);
+    s.observe(
+        sample(101, 5),
+        vec![flow(99, "old"), flow(100, "reader")],
+        0,
+        &prefs(),
+    );
+    assert_eq!(s.pending.flows.len(), 1);
+    assert_eq!(s.pending.minutes[&60].perapp, 0);
+    assert_eq!(s.app_rates(), (0, Default::default()));
+    s.observe(sample(103, 7), vec![], 0, &prefs());
+    assert_eq!(s.app_rates().0, 1);
+    assert_eq!(s.app_rates().1["reader"].direct.rx, 20);
+    s.reset_network();
+    assert_eq!(s.app_rates(), (0, Default::default()));
+    s.observe(sample(104, 11), vec![flow(103, "previous")], 0, &prefs());
+    assert_eq!(s.pending.flows.len(), 1);
+    assert_eq!(s.pending.minutes[&60].perapp, 2);
+    assert_eq!(s.pending.minutes[&60].device, 4);
+    assert_eq!(s.pending.minutes[&60].bytes.rx, 9);
+}
+
+/// 跨心跳故障、休眠和暂停不得出现旧应用或过期的零速。
+#[test]
+fn app_rates_invalidate_on_loss_and_clock_breaks() {
+    for stop in ["offline", "sleep", "pause"] {
+        let mut s = Sampler::default();
+        s.observe(sample(10, 0), vec![flow(10, "reader")], 0, &prefs());
+        s.observe(sample(13, 0), vec![], 0, &prefs());
+        assert_eq!(s.app_rates().1.len(), 1);
+        match stop {
+            "offline" => {
+                let mut lost = sample(14, 0);
+                lost.live = false;
+                s.observe(lost, vec![], 0, &prefs());
+            }
+            "sleep" => {
+                s.observe(sample(21, 0), vec![], 0, &prefs());
+            }
+            _ => s.reset(),
+        }
+        assert_eq!(s.app_rates(), (0, Default::default()));
+    }
 }
 #[test]
 fn missing_service_still_counts_device() {

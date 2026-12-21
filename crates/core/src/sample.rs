@@ -35,6 +35,10 @@ pub struct Flow {
     pub bytes: Channels,
 }
 
+// ETW 每秒刷新缓冲，管道再经过一次异步心跳。等两秒后再展示连续三个完整秒的均速。
+const DELIVERY_DELAY: i64 = 2;
+const RATE_SECONDS: i64 = 3;
+
 #[derive(Default)]
 pub struct Sampler {
     pub pending: Batch,
@@ -42,6 +46,7 @@ pub struct Sampler {
     last_page: Option<WebPage>,
     recent: BTreeMap<i64, Window>,
     network_start: Option<i64>,
+    app_seconds: BTreeMap<i64, BTreeMap<String, Channels>>,
 }
 
 impl Sampler {
@@ -50,7 +55,50 @@ impl Sampler {
         self.last = None;
         self.last_page = None;
         self.recent.clear();
+        self.reset_network();
+    }
+
+    /// 管道断开时只切断分应用基线，不能跨服务重连累计覆盖时长或沿用旧速度。
+    pub fn reset_network(&mut self) {
         self.network_start = None;
+        self.app_seconds.clear();
+        if let Some(last) = &mut self.last {
+            last.live = false;
+        }
+    }
+
+    /// 首次回包已确认本次连接。仅接纳本轮连续采样内、发起请求之后的事件。
+    pub fn confirm_network(&mut self, requested_at: i64) {
+        if self.network_start.is_none() && self.recent.contains_key(&requested_at) {
+            self.network_start = Some(requested_at);
+        }
+    }
+
+    /// 返回可用的完整秒数和每秒字节数。只在界面读取时聚合，托盘运行不反复生成排行榜。
+    pub fn app_rates(&self) -> (i64, BTreeMap<String, Channels>) {
+        let mut rates = BTreeMap::<String, Channels>::new();
+        let (Some(last), Some(start)) = (&self.last, self.network_start) else {
+            return (0, rates);
+        };
+        let end = last.at - DELIVERY_DELAY;
+        let seconds = (end - start).clamp(0, RATE_SECONDS);
+        if seconds == 0 {
+            return (0, rates);
+        }
+        for (_, apps) in self.app_seconds.range(end - seconds..end) {
+            for (key, bytes) in apps {
+                *rates.entry(key.clone()).or_default() += *bytes;
+            }
+        }
+        // 以窗口总秒数作分母，应用没有收发的秒也包含在内。舍入只影响展示。
+        let mean = |n: i64| n / seconds + i64::from(2 * (n % seconds) >= seconds);
+        for rate in rates.values_mut() {
+            for bytes in [&mut rate.direct, &mut rate.proxy] {
+                bytes.rx = mean(bytes.rx);
+                bytes.tx = mean(bytes.tx);
+            }
+        }
+        (seconds, rates)
     }
 
     /// 切换网页授权或删除记录时丢弃上一秒的网页，其他统计保持连续。
@@ -146,13 +194,17 @@ impl Sampler {
                 }
             }
         }
-        if now.live {
+        if !now.live {
+            self.reset_network();
+        } else {
             self.network_start.get_or_insert(now.at);
         }
         self.recent.insert(now.at, now.window.clone());
         self.recent.retain(|k, _| *k >= now.at - 30);
         // ETW 的缓冲区存在延迟，按事件时间匹配前台，绝不追溯到启动之前。
         if let Some(start) = self.network_start {
+            let earliest = now.at - DELIVERY_DELAY - RATE_SECONDS;
+            self.app_seconds.retain(|at, _| *at >= earliest);
             for event in events {
                 if event.at < start || event.at > now.at || event.bytes == Channels::default() {
                     continue;
@@ -161,10 +213,19 @@ impl Sampler {
                     .recent
                     .get(&event.at)
                     .map_or(Context::Unknown, |w| w.classify(&event.app));
+                let key = prefs.mask(&event.app);
+                if event.at >= earliest {
+                    *self
+                        .app_seconds
+                        .entry(event.at)
+                        .or_default()
+                        .entry(key.clone())
+                        .or_default() += event.bytes;
+                }
                 *self
                     .pending
                     .flows
-                    .entry((event.at / 60 * 60, prefs.mask(&event.app), context))
+                    .entry((event.at / 60 * 60, key, context))
                     .or_default() += event.bytes;
             }
             if lost > 0 {
@@ -174,9 +235,6 @@ impl Sampler {
                     .or_default()
                     .lost += lost;
             }
-        }
-        if !now.live {
-            self.network_start = None;
         }
         if prefs.web.records(now.window.state) && can_read_browser(prefs, &now.window.app) {
             self.last_page = page;

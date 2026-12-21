@@ -16,12 +16,41 @@ import SpeedMonitor from '../components/SpeedMonitor.vue'
 import NetworkService from '../components/NetworkService.vue'
 import TrendChart from '../components/TrendChart.vue'
 import { bytes, duration, percent, sum } from '../format'
-import { live, data, total, report, go, retry, networkText, display, showApp, busy } from '../session'
+import {
+  live,
+  data,
+  total,
+  report,
+  go,
+  retry,
+  networkText,
+  display,
+  showApp,
+  busy,
+  includesToday,
+} from '../session'
 import type { Channel } from '../models'
 const channel = ref<Channel>('direct')
 const budgets = computed(() => data.value?.budgets.filter((x) => x.channel !== 'screen') ?? [])
 const coverage = computed(() => total.value?.net)
-const missing = computed(() => (coverage.value ? coverage.value.observed - coverage.value.perapp : 0))
+// 少一秒也不显示完整覆盖。极小比例保留方向，避免用户把未知或局部缺测当成零。
+function ratio(part: number, whole: number) {
+  if (!whole) return '—'
+  if (!part) return '0%'
+  if (part === whole) return '100%'
+  const tenth = Math.floor((part / whole) * 1000)
+  return tenth ? tenth / 10 + '%' : '<0.1%'
+}
+
+// 两个通道单独计算。隐藏应用仍有归属，不和进程无法识别的字节合并。
+const attribution = computed(() => {
+  const current = report.value
+  if (!current) return null
+  const all = sum(current.total.traffic[channel.value])
+  const unknown = current.apps[':unknown']
+  const unassigned = unknown ? sum(unknown.traffic[channel.value]) : 0
+  return all ? { all, unassigned } : null
+})
 </script>
 <template>
   <div class="stack network-page">
@@ -47,14 +76,29 @@ const missing = computed(() => (coverage.value ? coverage.value.observed - cover
     </div>
     <div
       class="status-strip raised row wrap"
-      :class="{ caution: live?.network === 'offline' || coverage?.lost }"
+      :class="{
+        caution:
+          live?.network === 'offline' ||
+          coverage?.lost ||
+          (coverage && coverage.device < coverage.observed),
+      }"
     >
       <ShieldCheck /><strong>{{ networkText }}</strong>
-      <span v-if="coverage?.observed"
-        >网卡覆盖 {{ percent(coverage.device, coverage.observed) }}% · 分应用覆盖
-        {{ percent(coverage.perapp, coverage.observed) }}% · 分应用缺测 {{ duration(missing) }} · 丢失事件
-        {{ coverage.perapp || coverage.lost ? coverage.lost : '—' }}</span
-      >
+      <template v-if="coverage?.observed">
+        <span
+          >网卡覆盖 {{ ratio(coverage.device, coverage.observed)
+          }}<template v-if="coverage.device < coverage.observed">
+            · 缺测 {{ duration(coverage.observed - coverage.device, true) }}</template
+          ></span
+        >
+        <span
+          >分应用覆盖 {{ ratio(coverage.perapp, coverage.observed)
+          }}<template v-if="coverage.perapp < coverage.observed">
+            · 缺测 {{ duration(coverage.observed - coverage.perapp, true) }}</template
+          ></span
+        >
+        <span>丢失事件 {{ coverage.perapp || coverage.lost ? coverage.lost : '—' }}</span>
+      </template>
       <span v-else>本时段无有效采样</span>
       <span class="spacer" />
       <button v-if="live?.network === 'offline'" class="small" :disabled="busy" @click="retry">
@@ -103,12 +147,24 @@ const missing = computed(() => (coverage.value ? coverage.value.observed - cover
         </div></template
       >
       <p class="note">
+        <strong
+          v-if="attribution?.unassigned"
+          class="unassigned"
+          title="无法确认进程的收发量，占当前通道已记录字节的比例"
+        >
+          未归属 {{ bytes(attribution.unassigned) }}（{{
+            ratio(attribution.unassigned, attribution.all)
+          }}）
+        </strong>
         {{
           channel === 'direct'
-            ? '按进程统计非回环收发，包含局域网及代理进程的出口。整机额度只按硬件网卡计算。'
-            : '仅统计应用与系统显式本机代理之间的收发，不与网络出口累加。'
+            ? '含局域网和代理出口，整机额度仅按网卡计算。'
+            : '仅统计应用与系统显式本机代理之间的收发，单列计量。'
         }}
-        {{ live?.proxy ? '已检测到本机代理。' : '' }}VPN 与透明代理的真实来源可能无法识别。
+        {{ live?.proxy ? '已检测到本机代理。' : '' }}VPN 和透明代理可能无法归属。
+        <template v-if="includesToday && live?.network === 'live'">{{
+          live.appRateSeconds ? '均速约延迟 2 秒。' : '正在等待完整测速样本。'
+        }}</template>
       </p>
       <AppTable network :channel="channel" />
     </PanelBox>

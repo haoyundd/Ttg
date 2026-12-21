@@ -34,6 +34,7 @@ pub struct Live {
     pub error: Option<String>,
     pub rates: VecDeque<RatePoint>,
     pub apps: BTreeMap<String, Channels>,
+    pub app_rate_seconds: i64,
     pub proxy: bool,
     pub today: String,
     pub now: i64,
@@ -55,7 +56,6 @@ pub struct Engine {
     web_status: &'static str,
     last_web: Option<i64>,
     rates: VecDeque<RatePoint>,
-    speeds: BTreeMap<String, Channels>,
     pub icons: HashMap<String, Option<String>>,
     display: Option<Presence>,
     fault: Option<String>,
@@ -63,7 +63,8 @@ pub struct Engine {
     last_second: i64,
     last_flush: i64,
     last_alert: Option<String>,
-    proxy: bool,
+    proxy_ports: Vec<u16>,
+    proxy_checked: i64,
 }
 
 impl Engine {
@@ -88,7 +89,6 @@ impl Engine {
             web_status: "waiting",
             last_web: None,
             rates: VecDeque::new(),
-            speeds: BTreeMap::new(),
             icons: HashMap::new(),
             display: None,
             fault: None,
@@ -96,7 +96,8 @@ impl Engine {
             last_second: 0,
             last_flush: 0,
             last_alert: None,
-            proxy: false,
+            proxy_ports: Vec::new(),
+            proxy_checked: 0,
         };
         if engine.prefs.recording()
             && let Err(error) = engine.claim()
@@ -136,6 +137,7 @@ impl Engine {
         } else {
             "offline"
         };
+        let (app_rate_seconds, apps) = self.sampler.app_rates();
         Live {
             recording: self.running(),
             started: self.prefs.started,
@@ -152,8 +154,9 @@ impl Engine {
             display: self.display,
             error: self.fault.clone(),
             rates: self.rates.clone(),
-            apps: self.speeds.clone(),
-            proxy: self.proxy,
+            apps,
+            app_rate_seconds,
+            proxy: !self.proxy_ports.is_empty(),
             today: today(self.prefs.day_start).to_string(),
             now: Local::now().timestamp(),
             last_alert: self.last_alert.clone(),
@@ -182,7 +185,8 @@ impl Engine {
         self.client.reset();
         self.sampler.reset();
         self.display = None;
-        self.speeds.clear();
+        self.proxy_ports.clear();
+        self.proxy_checked = 0;
         self.rates.clear();
     }
 
@@ -234,7 +238,8 @@ impl Engine {
     /// 修复服务后仅重连管道。保留暂停状态、屏幕、网卡基线和过去一分钟的曲线。
     pub fn reconnect_network(&mut self) {
         self.client.reset();
-        self.speeds.clear();
+        self.sampler.reset_network();
+        self.proxy_checked = 0;
     }
 
     /// 分应用服务故障不应重新初始化桌面采集器。
@@ -343,11 +348,13 @@ impl Engine {
         let (window, pid) = win::foreground(self.prefs.idle_minutes, now);
         self.display = Some(window.state);
         self.remember_icon(&window.app, pid);
-        if now % 10 == 0 || self.rates.is_empty() {
-            self.proxy = !win::proxy_ports().is_empty();
-        }
         let frame = if self.prefs.network {
-            self.client.tick()
+            // 不按整秒取模，跳过一次采样也能在下一次及时发现系统显式代理切换。
+            if now - self.proxy_checked >= 2 {
+                self.proxy_ports = win::proxy_ports();
+                self.proxy_checked = now;
+            }
+            self.client.tick(now, &self.proxy_ports)
         } else {
             Default::default()
         };
@@ -358,21 +365,23 @@ impl Engine {
             adapters: win::adapters(),
             live: self.client.live(),
         };
+        if let Some(start) = self.client.confirmed_start() {
+            self.sampler.confirm_network(start);
+        }
         let mut names = HashMap::new();
-        let mut events = Vec::new();
-        self.speeds.clear();
+        let mut events = Vec::with_capacity(frame.rows.len());
         for row in frame.rows {
             if row.at > now || row.at < now - 30 {
                 continue;
             }
             let app = names
-                .entry((row.pid, row.at))
-                .or_insert_with(|| win::name_at(row.pid, row.at));
+                .entry(row.pid)
+                .or_insert_with(|| win::ProcessIdentity::read(row.pid))
+                .name_at(row.at);
             self.remember_icon(app, row.pid);
-            *self.speeds.entry(self.prefs.mask(app)).or_default() += row.traffic;
             events.push(Flow {
                 at: row.at,
-                app: app.clone(),
+                app: app.into(),
                 bytes: row.traffic,
             });
         }
@@ -459,6 +468,33 @@ mod tests {
         Ok(())
     }
 
+    /// 构造一段有实际收发的完整窗口，保留原测试批次，验证重连和隐藏能清空实时缓存。
+    fn seed_rate(engine: &mut Engine) {
+        let pending = std::mem::take(&mut engine.sampler.pending);
+        for at in 140..=143 {
+            let sample = Sample {
+                at,
+                tick: at * 1000,
+                window: Window::new(Some(true), Some(0), 5, "editor".into()),
+                adapters: Default::default(),
+                live: true,
+            };
+            let event = Flow {
+                at,
+                app: "editor".into(),
+                bytes: Channels {
+                    direct: Bytes { rx: 16, tx: 32 },
+                    ..Channels::default()
+                },
+            };
+            engine
+                .sampler
+                .observe(sample, vec![event], 0, &engine.prefs);
+        }
+        assert_eq!(engine.live().apps["editor"].direct.rx, 16);
+        engine.sampler.pending = pending;
+    }
+
     #[test]
     fn service_repair_preserves_user_controls_and_device_history() -> Result<()> {
         let root = tempdir()?;
@@ -475,7 +511,7 @@ mod tests {
                 at: 45,
                 bytes: Some(bytes),
             });
-            engine.speeds.insert("old".into(), Channels::default());
+            seed_rate(&mut engine);
             engine.reconnect_network();
             let live = engine.live();
             assert!(!live.recording && live.apps.is_empty());
@@ -518,7 +554,7 @@ mod tests {
         let mut engine = Engine::open(root.path().join("v2"))?;
         pending(&mut engine);
         engine.icons.insert("editor".into(), Some("test".into()));
-        engine.speeds.insert("editor".into(), Channels::default());
+        seed_rate(&mut engine);
         engine.last_alert = Some("editor".into());
         let mut prefs = engine.prefs.clone();
         prefs.rules.insert(

@@ -1,7 +1,5 @@
 //! 非阻塞本地消息管道，双方校验身份。客户端的固定请求只有心跳和本机代理端口。
-use super::{
-    creation_second, image_path, owned, process_handle, protocol::*, proxy_ports, session, user_sid,
-};
+use super::{creation_second, image_path, owned, process_handle, protocol::*, session, user_sid};
 use anyhow::{Result, ensure};
 use std::{
     io,
@@ -259,8 +257,7 @@ pub struct Client {
     diagnostic: Option<String>,
     live: bool,
     buffer: Vec<u8>,
-    ports: Vec<u16>,
-    ports_at: Option<Instant>,
+    requested_at: Option<i64>,
 }
 impl Client {
     pub fn live(&self) -> bool {
@@ -273,16 +270,20 @@ impl Client {
     pub fn waiting(&self) -> bool {
         self.pipe.is_some() && !self.live
     }
+    /// 只在收到首个合法回包后暴露连接起点，连接失败不能产生有效采样。
+    pub fn confirmed_start(&self) -> Option<i64> {
+        self.requested_at.filter(|_| self.live)
+    }
     pub fn reset(&mut self) {
         *self = Self::default();
     }
 
     /// 每秒一次心跳。失败后退避，手动重试立即生效，绝不阻塞屏幕和整机采样。
-    pub fn tick(&mut self) -> Frame {
+    pub fn tick(&mut self, now: i64, ports: &[u16]) -> Frame {
         if self.retry.is_some_and(|t| t > Instant::now()) {
             return Frame::default();
         }
-        match self.try_tick() {
+        match self.try_tick(now, ports) {
             Ok(frame) => {
                 self.diagnostic = None;
                 frame
@@ -295,18 +296,16 @@ impl Client {
             }
         }
     }
-    fn try_tick(&mut self) -> Result<Frame> {
+    /// 代理端口与界面状态共享同一次读取，避免两份缓存分别过期。
+    fn try_tick(&mut self, now: i64, ports: &[u16]) -> Result<Frame> {
         if self.pipe.is_none() {
             self.pipe = Some(Pipe::connect()?);
+            self.requested_at = Some(now);
             self.last = Some(Instant::now());
             self.buffer.resize(CAPACITY, 0);
         }
         let pipe = self.pipe.as_ref().unwrap();
-        if self.ports_at.is_none_or(|t| t.elapsed().as_secs() >= 10) {
-            self.ports = proxy_ports();
-            self.ports_at = Some(Instant::now());
-        }
-        pipe.send(&request(&self.ports))?;
+        pipe.send(&request(ports))?;
         let mut result = Frame::default();
         for _ in 0..5 {
             let Some(buf) = pipe.receive(&mut self.buffer)? else {

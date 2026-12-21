@@ -132,6 +132,7 @@ export interface Live {
   error: string | null
   rates: { at: number; bytes: Bytes | null }[]
   apps: Record<string, Channels>
+  appRateSeconds: number
   proxy: boolean
   today: string
   now: number

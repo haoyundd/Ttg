@@ -101,6 +101,19 @@ fn self_identity_resolves() {
     assert_ne!(name_at(pid, i64::MAX), ttg_core::UNKNOWN);
     assert_eq!(name_at(pid, 0), ttg_core::UNKNOWN);
 }
+
+/// 同一帧共用进程信息时，仍按各自的事件秒判断 PID 是否已创建。
+#[test]
+fn shared_identity_checks_each_event_time() {
+    let pid = std::process::id();
+    let identity = ProcessIdentity::read(pid);
+    let created = creation_second(&process_handle(pid).unwrap()).unwrap();
+    assert_eq!(identity.name_at(created), name_at(pid, created));
+    assert_ne!(identity.name_at(created), ttg_core::UNKNOWN);
+    assert_eq!(identity.name_at(created - 1), ttg_core::UNKNOWN);
+    assert_eq!(ProcessIdentity::read(4).name_at(created), ttg_core::SYSTEM);
+    assert_eq!(ProcessIdentity::read(0).name_at(created), ttg_core::UNKNOWN);
+}
 #[test]
 fn same_recorder_cannot_be_claimed_twice() {
     let _first = claim_recorder();

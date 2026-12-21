@@ -113,20 +113,54 @@ pub fn user_sid(process: &OwnedHandle) -> Option<String> {
     }
 }
 
-/// 解析事件发生时仍存在的应用，避免枚举全部进程或误配新的 PID。
-pub fn name_at(pid: u32, at: i64) -> String {
-    if pid == 4 {
-        return ttg_core::SYSTEM.into();
-    }
-    let resolve = || {
-        let handle = process_handle(pid).ok()?;
-        if creation_second(&handle)? > at {
-            return None;
+/// 只在当前帧内复用短名和创建时间，不缓存句柄、完整路径或跨帧的 PID 映射。
+pub struct ProcessIdentity {
+    created: i64,
+    key: String,
+}
+
+impl ProcessIdentity {
+    /// 同一批延迟事件只打开一次进程。系统和未归属流量无需访问进程。
+    pub fn read(pid: u32) -> Self {
+        let resolve = || {
+            let handle = process_handle(pid).ok()?;
+            let created = creation_second(&handle)?;
+            let path = image_path(&handle)?;
+            Some(Self {
+                created,
+                key: ttg_core::app_key(&path.file_name()?.to_string_lossy()),
+            })
+        };
+        if pid != 0
+            && pid != 4
+            && let Some(identity) = resolve()
+        {
+            return identity;
         }
-        let path = image_path(&handle)?;
-        Some(ttg_core::app_key(&path.file_name()?.to_string_lossy()))
-    };
-    resolve().unwrap_or_else(|| ttg_core::UNKNOWN.into())
+        Self {
+            created: i64::MIN,
+            key: if pid == 4 {
+                ttg_core::SYSTEM
+            } else {
+                ttg_core::UNKNOWN
+            }
+            .into(),
+        }
+    }
+
+    /// 每条事件独立校验创建时间，避免把 PID 复用前的流量归到现在的进程。
+    pub fn name_at(&self, at: i64) -> &str {
+        if self.created <= at {
+            &self.key
+        } else {
+            ttg_core::UNKNOWN
+        }
+    }
+}
+
+/// 单次前台查询与流量批处理沿用相同的创建时间校验。
+pub fn name_at(pid: u32, at: i64) -> String {
+    ProcessIdentity::read(pid).name_at(at).into()
 }
 
 /// 沿用旧版的单用户互斥量，防止同时写入两份使用记录。

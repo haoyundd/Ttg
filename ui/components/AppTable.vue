@@ -56,7 +56,7 @@ const all = computed(() => {
 })
 const channelBytes = (r: Row) => r.value.traffic[channel.value]
 const appRate = (key: string) =>
-  live.value?.network === 'live' && includesToday.value
+  live.value?.network === 'live' && live.value.appRateSeconds > 0 && includesToday.value
     ? (live.value.apps[key]?.[channel.value] ?? { rx: 0, tx: 0 })
     : null
 const score = (row: Row) => {
@@ -145,7 +145,10 @@ function context(e: MouseEvent, key: string) {
         <tr>
           <th>应用名称</th>
           <template v-if="network"
-            ><th v-if="includesToday">实时下载 / 上传</th>
+            ><th v-if="includesToday" title="按事件时间计算下载和上传均速，预留 2 秒接收延迟">
+              {{ live?.appRateSeconds ? live.appRateSeconds + ' 秒均速' : '下载 / 上传' }}
+              <span v-if="live?.appRateSeconds"> ↓ / ↑</span>
+            </th>
             <th>下载</th>
             <th>上传</th>
             <th>后台</th>

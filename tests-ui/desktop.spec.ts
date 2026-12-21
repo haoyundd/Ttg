@@ -17,6 +17,7 @@ async function open(
     | 'webNight'
     | 'webDuplicates'
     | 'offline'
+    | 'networkQuality'
     | 'empty'
     | 'unknownDisplay'
     | 'unknownInput'
@@ -86,9 +87,9 @@ async function open(
       unknown: 0,
       net: {
         observed: empty ? 0 : 3600,
-        device: empty ? 0 : 3600,
-        perapp: empty || mode === 'offline' ? 0 : 3600,
-        lost: 0,
+        device: empty ? 0 : mode === 'networkQuality' ? 3599 : 3600,
+        perapp: empty || mode === 'offline' ? 0 : mode === 'networkQuality' ? 3598 : 3600,
+        lost: mode === 'networkQuality' ? 4 : 0,
         bytes: { rx: Math.floor(n * 0.9), tx: n - Math.floor(n * 0.9) },
       },
       traffic: mode === 'offline' ? channels(0) : channels(n),
@@ -113,6 +114,12 @@ async function open(
             ),
           ]),
         )
+    // 模拟某段流量在直连通道无法确认进程，代理通道全部可归属。
+    if (mode === 'networkQuality') {
+      const unknown = row(0, 2208 * MiB)
+      unknown.traffic.proxy = { rx: 0, tx: 0 }
+      Object.assign(apps, { ':unknown': unknown })
+    }
     const rates = Array.from({ length: 60 }, (_, i) => ({
       at: start + 70000 + i,
       bytes: {
@@ -248,7 +255,11 @@ async function open(
                   ? '未安装 TtgNetwork。请在设置中安装网络服务，无需移动主程序。'
                   : null,
               error: null,
-              apps: empty || mode === 'offline' ? {} : { chrome: channels(8 * MiB) },
+              apps:
+                empty || mode === 'offline' || mode === 'networkQuality'
+                  ? {}
+                  : { chrome: channels(8 * MiB) },
+              appRateSeconds: mode === 'networkQuality' ? 0 : 3,
               rates: empty || config.prefs.paused ? [] : rates,
             }
           if (command === 'report')
@@ -525,6 +536,22 @@ test('暂停、继续、切换日期、报告与导出', async ({ page }) => {
   await page.getByRole('button', { name: '导出 CSV' }).click()
   await expect(page.getByRole('status')).toHaveText('CSV 已导出')
 })
+test('流量缺测精确到秒，未归属比例分通道计算，测速预热不显示虚假零速', async ({ page }) => {
+  await open(page, 'networkQuality')
+  await go(page, 2)
+  const strip = page.locator('.status-strip')
+  await expect(strip).toContainText('网卡覆盖 99.9% · 缺测 00:00:01')
+  await expect(strip).toContainText('分应用覆盖 99.9% · 缺测 00:00:02')
+  await expect(strip).toContainText('丢失事件 4')
+  await expect(page.locator('.unassigned')).toHaveText('未归属 2.16 GiB（25%）')
+  await expect(page.getByText(/正在等待完整测速样本/)).toBeVisible()
+  await expect(page.locator('.speed-pair').first()).toHaveText('——')
+  await page.getByRole('button', { name: '本机代理', exact: true }).click()
+  await expect(page.locator('.unassigned')).toHaveCount(0)
+  await expect(page.getByText('未知应用')).toHaveCount(0)
+  await page.getByRole('button', { name: '网络收发', exact: true }).click()
+  await expect(page.getByText('未知应用')).toBeVisible()
+})
 test('服务未连接仍显示整机用量', async ({ page }) => {
   await open(page, 'offline')
   await go(page, 2)
@@ -687,6 +714,8 @@ test('自定义时间拒绝倒序和超长范围，接受有效日期', async ({
 test('网络与本机代理可分开查看，应用可按上传和实时网速排序', async ({ page }) => {
   await open(page)
   await go(page, 2)
+  await expect(page.getByRole('columnheader', { name: /3 秒均速/ })).toBeVisible()
+  await expect(page.getByText(/均速约延迟 2 秒/)).toBeVisible()
   const order = page.getByLabel('排序方式')
   await order.selectOption('tx')
   await expect(page.locator('tbody tr').first()).toContainText('Steam')
