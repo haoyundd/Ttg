@@ -174,6 +174,83 @@ mod tests {
     use ttg_core::{Bytes, Channels};
     use ttg_windows::protocol::Frame;
 
+    /// 仅在项目的一次性 Windows 托管机测真实 ETW。回环端口由系统随机分配，不操作用户代理。
+    #[test]
+    #[ignore = "只在 GitHub 托管的 Windows 安装验收作业中启用"]
+    fn hosted_loopback_accounting() -> Result<()> {
+        use std::{
+            io::{Read, Write},
+            net::{Ipv4Addr, TcpListener, TcpStream},
+            time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+        };
+        for (key, expected) in [
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_REPOSITORY", "haoyundd/Ttg"),
+            ("GITHUB_EVENT_NAME", "push"),
+            ("TTG_TEST_HOST", "github-hosted"),
+        ] {
+            ensure!(
+                std::env::var(key).as_deref() == Ok(expected),
+                "仅限隔离验收机"
+            );
+        }
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let addr = listener.local_addr()?;
+        let ports = vec![addr.port()];
+        let mut trace = Trace::start(ports.clone())?;
+        let epoch = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
+        let mut client = TcpStream::connect_timeout(&addr, Duration::from_secs(2))?;
+        let (mut server, remote) = listener.accept()?;
+        ensure!(remote == client.local_addr()?, "意外的测试连接");
+        for stream in [&server, &client] {
+            stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+            stream.set_write_timeout(Some(Duration::from_secs(3)))?;
+        }
+        // 使用明显不对称的上下行负载，同时捕获两个端点，验证代理端口过滤不会算两次。
+        let upload = [1_u8; 8192];
+        let download = [2_u8; 32768];
+        client.write_all(&upload)?;
+        let mut request = [0_u8; 8192];
+        server.read_exact(&mut request)?;
+        ensure!(request == upload, "上传样本错误");
+        server.write_all(&download)?;
+        let mut reply = [0_u8; 32768];
+        client.read_exact(&mut reply)?;
+        ensure!(reply == download, "下载样本错误");
+        drop((client, server, listener));
+        let mut bytes = Channels::default();
+        let mut lost = 0;
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(6) {
+            thread::sleep(Duration::from_millis(500));
+            let frame = Frame::decode(&trace.take(ports.clone())?.encode()?)?;
+            lost += frame.lost;
+            for row in frame
+                .rows
+                .into_iter()
+                .filter(|r| r.pid == std::process::id())
+            {
+                ensure!(
+                    (epoch..=epoch + 15).contains(&row.at),
+                    "事件时间不在测试范围"
+                );
+                bytes += row.traffic;
+            }
+            if start.elapsed() >= Duration::from_secs(3)
+                && bytes.proxy.rx >= 32768
+                && bytes.proxy.tx >= 8192
+            {
+                break;
+            }
+        }
+        // 只输出本进程两种计量的匿名字节数，允许系统计入少量 TCP 开销。
+        println!("loopback bytes={bytes:?} lost={lost}");
+        assert_eq!(bytes.direct, Bytes::default());
+        assert!((8192..12288).contains(&bytes.proxy.tx));
+        assert!((32768..49152).contains(&bytes.proxy.rx));
+        Ok(())
+    }
+
     /// 在不注册内核跟踪的环境里，按 EVENT_RECORD 的 ABI 验证回调、时间戳和传输帧。
     fn inject(
         tally: &Mutex<Tally>,

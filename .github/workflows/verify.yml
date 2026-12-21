@@ -33,3 +33,13 @@ jobs:
       - name: Verify Rust, Vue, browser interactions and installer contents
         shell: pwsh
         run: ./eng/Verify.ps1 -InstallBrowser -Package
+      - name: Test upgrade, service repair and uninstall on an isolated Windows runner
+        if: github.event_name == 'push' && github.repository == 'haoyundd/Ttg' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        timeout-minutes: 7
+        env:
+          TTG_TEST_HOST: ${{ runner.environment }}
+        shell: pwsh
+        run: |
+          ./eng/Test-HostedInstall.ps1
+          cargo test --offline --locked -p ttg-network --bin ttg-network trace::tests::hosted_loopback_accounting -- --exact --ignored --nocapture | Tee-Object -Variable result
+          if ($LASTEXITCODE -or ($result -join ' ') -notmatch 'test result: ok\. 1 passed;') { throw 'Hosted ETW test did not pass' }
