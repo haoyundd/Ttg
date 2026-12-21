@@ -72,7 +72,7 @@ async function openVersion() {
       <div>
         <span class="caption">TTG / GITHUB RELEASES</span>
         <h2>有新版时，在窗口内提醒你</h2>
-        <p>开启后，每 24 小时最多向 GitHub 查询一次公开版本。下载和安装由你决定。</p>
+        <p>每 24 小时最多检查一次。GitHub 接口限流时会另查官方发布页。下载和安装由你决定。</p>
       </div>
     </div>
     <div class="privacy-line row">

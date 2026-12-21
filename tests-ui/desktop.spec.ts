@@ -11,6 +11,7 @@ async function open(
     | 'fresh'
     | 'upgraded'
     | 'newRelease'
+    | 'versionOnly'
     | 'updateError'
     | 'history'
     | 'webHistory'
@@ -64,7 +65,7 @@ async function open(
         autoUpdates:
           mode === 'fresh' || mode === 'upgraded'
             ? null
-            : mode === 'newRelease' || mode === 'updateError',
+            : mode === 'newRelease' || mode === 'versionOnly' || mode === 'updateError',
         closeToTray: true,
         dayStart: 0,
         idleMinutes: 5,
@@ -224,10 +225,13 @@ async function open(
                 unavailable: false,
                 checking: false,
                 pending:
-                  mode === 'newRelease' && !state.updateSeen
+                  (mode === 'newRelease' || mode === 'versionOnly') && !state.updateSeen
                     ? {
                         version: '0.3.10',
-                        notes: '更新说明\n<img src=x onerror="alert(1)">\n[点击](https://example.org)',
+                        notes:
+                          mode === 'versionOnly'
+                            ? ''
+                            : '更新说明\n<img src=x onerror="alert(1)">\n[点击](https://example.org)',
                       }
                     : null,
               },
@@ -433,6 +437,17 @@ test('最小化期间不确认已读，恢复后纯文本展示一次，只提�
   await go(page, 2)
   await expect(dialog).toHaveCount(0)
   await expect(root).toHaveAttribute('data-update-seen', '1')
+})
+
+test('接口限流时仅提醒已核实的版本号，用户点击后才前往发布页', async ({ page }) => {
+  await open(page, 'versionOnly')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('v0.3.10')
+  await expect(dialog).toContainText('请在 GitHub 查看这个版本的更新说明')
+  const root = page.locator('html')
+  await expect(root).not.toHaveAttribute('data-open-version')
+  await dialog.getByText('前往发布页').click()
+  await expect(root).toHaveAttribute('data-open-version', '0.3.10')
 })
 
 test('检查失败仅在设置显示，手动发布页仍可打开', async ({ page }) => {

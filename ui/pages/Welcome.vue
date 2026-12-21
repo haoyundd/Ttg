@@ -47,7 +47,7 @@ function preview() {
       ><input v-model="welcome.network" type="checkbox"
     /></label>
     <label class="control">
-      <span>自动检查新版<small>每天最多访问一次 GitHub，不上传统计数据。新版由你手动安装。</small></span>
+      <span>自动检查新版<small>每天最多检查一次。GitHub 接口限流时另查发布页。手动安装。</small></span>
       <input v-model="welcome.autoUpdates" type="checkbox" />
     </label>
     <div v-if="cfg?.canImport" class="legacy row">

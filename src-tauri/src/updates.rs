@@ -150,15 +150,37 @@ fn check_once(state: &AppState, now: i64, fetch: impl FnOnce() -> Result<Release
     }
 }
 
+/// 只有 GitHub 明示匿名额度用尽时才读一次官方发布页响应头。二次请求前复核本轮授权。
+fn fetch_latest(
+    state: &AppState,
+    now: i64,
+    api: impl FnOnce() -> Result<Option<Release>>,
+    page: impl FnOnce() -> Result<Release>,
+) -> Result<Release> {
+    if let Some(release) = api()? {
+        return Ok(release);
+    }
+    let permitted = state
+        .lock()
+        .is_ok_and(|engine| allowed(&engine.prefs) && engine.updates.in_flight == Some(now));
+    ensure!(permitted, "已取消本轮检查");
+    page()
+}
+
 /// 只启动一个低频工作线程，长时间休眠后只检查当前时刻，不补发错过的请求。
 pub fn start(app: AppHandle) {
     thread::spawn(move || {
         loop {
-            check_once(
-                &app.state::<AppState>(),
-                Utc::now().timestamp(),
-                ttg_windows::github::latest,
-            );
+            let state = app.state::<AppState>();
+            let now = Utc::now().timestamp();
+            check_once(&state, now, || {
+                fetch_latest(
+                    &state,
+                    now,
+                    ttg_windows::github::latest,
+                    ttg_windows::github::latest_from_page,
+                )
+            });
             thread::sleep(Duration::from_secs(10));
         }
     });
@@ -236,6 +258,60 @@ mod tests {
         drop(state);
         let state = Mutex::new(Engine::open(dir.path().into()).unwrap());
         check_once(&state, 200_000, || panic!("重启也要遵循撤回选择"));
+    }
+
+    /// 普通成功、离线和撤销授权都不能触发额外的网络操作。
+    #[test]
+    fn only_confirmed_rate_limit_with_consent_reads_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = profile(dir.path(), Some(true));
+        check_once(&state, 1, || {
+            fetch_latest(&state, 1, || Ok(Some(future())), || panic!("已有说明"))
+        });
+        assert!(state.lock().unwrap().live().updates.succeeded);
+        check_once(&state, 86_401, || {
+            fetch_latest(
+                &state,
+                86_401,
+                || anyhow::bail!("离线"),
+                || panic!("离线禁止重试"),
+            )
+        });
+        assert!(!state.lock().unwrap().live().updates.succeeded);
+        check_once(&state, 172_801, || {
+            fetch_latest(
+                &state,
+                172_801,
+                || {
+                    let mut engine = state.try_lock().unwrap();
+                    engine.choose_updates(false)?;
+                    engine.choose_updates(true)?;
+                    Ok(None)
+                },
+                || panic!("授权已撤销"),
+            )
+        });
+        assert!(state.lock().unwrap().live().updates.pending.is_none());
+        let mut requests = 0;
+        check_once(&state, 259_201, || {
+            fetch_latest(
+                &state,
+                259_201,
+                || Ok(None),
+                || {
+                    assert!(state.try_lock().is_ok());
+                    requests += 1;
+                    Ok(Release {
+                        notes: String::new(),
+                        ..future()
+                    })
+                },
+            )
+        });
+        check_once(&state, 259_202, || panic!("同一天不得再次检查"));
+        assert_eq!(requests, 1);
+        let status = state.lock().unwrap().live().updates;
+        assert!(status.succeeded && status.pending.unwrap().notes.is_empty());
     }
 
     #[test]

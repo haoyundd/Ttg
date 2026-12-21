@@ -34,7 +34,8 @@ Ttg 通过系统提供的最后输入时间判断空闲，不记录你敲了哪�
 ## 什么时候会联网
 
 - **手动查看**。点击「查看新版」或「前往发布页」后，系统浏览器打开本项目的 GitHub 发布页。浏览器按自身设置处理登录信息、代理和 Cookie。
-- **自动检查**。首次引导默认不勾选。旧用户未作选择前不检查，静默启动不会弹出询问。明确允许后，Ttg 每 24 小时最多一次向 [GitHub 公开发布接口](https://api.github.com/repos/haoyundd/Ttg/releases/latest)发起 HTTPS GET，读取版本、发布状态和更新说明。不会携带账号令牌、设备标识、网站记录、统计数据或请求正文。GitHub 及网络服务提供方仍可能看到来源 IP、请求时间和通用客户端标识，参见 [GitHub 隐私声明](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)。
+- **自动检查**。首次引导默认不勾选。旧用户未作选择前不检查，静默启动不会弹出询问。明确允许后，Ttg 每 24 小时最多检查一次。每轮向 [GitHub 公开发布接口](https://api.github.com/repos/haoyundd/Ttg/releases/latest)发起一次 HTTPS GET，读取版本、发布状态和更新说明。仅当接口明确报告额度耗尽且授权仍有效，才额外向[本项目最新发布页](https://github.com/haoyundd/Ttg/releases/latest)发送一次 HEAD 请求，只核对响应头中的版本号，不跟随跳转。
+- **检查请求**均不携带账号令牌、设备标识、网站记录、统计数据或请求正文。GitHub 及网络服务提供方仍可能看到来源 IP、请求时间和通用客户端标识，参见 [GitHub 隐私声明](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)。
 - **选择可撤回**。在设置中取消「自动检查新版」并保存。已发出的请求无法撤回，应用会忽略迟到的结果，不再自动查询。暂停统计不会改变独立的检查更新选择。本机会保存上一次检查时间、结果、待读说明和已提醒的版本，用于限频与去重。Ttg 不会自动下载或运行新版安装程序。
 - **系统与用户操作**。安装过程中如需补齐 WebView2，系统组件可能联网。手动下载、提交反馈、把备份放到同步盘也可能向相应第三方传输数据。这些行为由系统或你选择的服务处理。
 

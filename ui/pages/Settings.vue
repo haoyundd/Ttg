@@ -167,7 +167,7 @@ function clear() {
       <PanelBox title="本地数据" caption="STORAGE" :icon="Database">
         <label class="control">
           <span
-            >自动检查新版<small>每天最多访问一次 GitHub，不上传统计数据。手动安装。</small>
+            >自动检查新版<small>每天最多检查一次。GitHub 接口限流时会另查发布页。手动安装。</small>
             <small aria-live="polite">{{ updateHint }}</small>
           </span>
           <input v-model="draft.autoUpdates" type="checkbox" />
