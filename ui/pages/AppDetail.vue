@@ -27,13 +27,22 @@ const v = computed(() => report.value?.apps[key])
 const slots = ref<Slot[]>([])
 const mode = ref<'time' | 'direct' | 'proxy'>('time')
 const active = computed(() => (mode.value === 'time' ? 'direct' : mode.value))
-watchEffect(() => {
+// 切换日期或关闭详情后，旧查询即使更晚返回，也不能覆盖新的图表或弹出过期错误。
+watchEffect((onCleanup) => {
   if (!v.value) return
-  void invoke<Data>('report', {
-    query: { ...query.value, app: key, web: false, timeline: false, compare: false },
+  let valid = true
+  onCleanup(() => {
+    valid = false
   })
-    .then((data) => (slots.value = data.report.slots))
-    .catch((e) => (error.value = String(e)))
+  void invoke<Data>('report', {
+    query: { ...query.value, app: key, timeline: false, compare: false },
+  })
+    .then((data) => {
+      if (valid) slots.value = data.report.slots
+    })
+    .catch((e) => {
+      if (valid) error.value = String(e)
+    })
 })
 watch(
   () => rule.value.hidden,

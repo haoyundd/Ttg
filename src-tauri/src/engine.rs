@@ -6,6 +6,7 @@ use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     os::windows::io::OwnedHandle,
     path::PathBuf,
+    sync::Arc,
 };
 use ttg_core::*;
 use ttg_storage::Store;
@@ -56,7 +57,7 @@ pub struct Engine {
     web_status: &'static str,
     last_web: Option<i64>,
     rates: VecDeque<RatePoint>,
-    pub icons: HashMap<String, Option<String>>,
+    pub icons: Arc<HashMap<String, Option<String>>>,
     display: Option<Presence>,
     fault: Option<String>,
     generation: u64,
@@ -89,7 +90,7 @@ impl Engine {
             web_status: "waiting",
             last_web: None,
             rates: VecDeque::new(),
-            icons: HashMap::new(),
+            icons: Arc::default(),
             display: None,
             fault: None,
             generation: win::generation(),
@@ -219,7 +220,7 @@ impl Engine {
             self.reset_browser();
         }
         if privacy {
-            self.icons.clear();
+            self.icons = Arc::default();
             self.last_alert = None;
         }
         self.fault = None;
@@ -262,7 +263,7 @@ impl Engine {
         ensure!(self.prefs.paused, "请先暂停记录");
         self.stop()?;
         self.store.clear()?;
-        self.icons.clear();
+        self.icons = Arc::default();
         self.last_second = 0;
         self.last_alert = None;
         Ok(())
@@ -312,7 +313,8 @@ impl Engine {
         {
             return;
         }
-        self.icons.insert(key.into(), win::app_icon(pid, key));
+        // 查询只持有不可变快照。仅少数与新图标写入重叠的查询需要复制一次缓存。
+        Arc::make_mut(&mut self.icons).insert(key.into(), win::app_icon(pid, key));
     }
 
     /// 每秒采样，遇到时钟异常、磁盘故障等停止当前采集，保留最后一次可提交的批次。
@@ -553,7 +555,7 @@ mod tests {
         let root = tempdir()?;
         let mut engine = Engine::open(root.path().join("v2"))?;
         pending(&mut engine);
-        engine.icons.insert("editor".into(), Some("test".into()));
+        Arc::make_mut(&mut engine.icons).insert("editor".into(), Some("test".into()));
         seed_rate(&mut engine);
         engine.last_alert = Some("editor".into());
         let mut prefs = engine.prefs.clone();

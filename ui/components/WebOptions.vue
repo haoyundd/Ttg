@@ -83,9 +83,7 @@ async function submit() {
             >只记录活跃时段
             <small
               >连续
-              {{
-                prefs?.idleMinutes
-              }}
+              {{ prefs?.idleMinutes }}
               分钟无操作或无法确认输入状态时，暂停读取网页。看视频或长时间阅读时建议关闭此项。</small
             >
           </span>

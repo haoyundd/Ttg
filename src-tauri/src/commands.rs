@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fs::OpenOptions, io::Write, sync::MutexGuard};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-use ttg_core::{Period, Report, Settings, export, today};
+use ttg_core::{Batch, Period, Report, Settings, export, today};
 use ttg_storage::Budget;
 use ttg_windows::startup;
 
@@ -101,8 +101,6 @@ pub struct Query {
     app: Option<String>,
     timeline: bool,
     compare: bool,
-    #[serde(default)]
-    web: bool,
 }
 #[derive(Serialize)]
 pub struct Data {
@@ -110,16 +108,26 @@ pub struct Data {
     previous: Option<ttg_core::Totals>,
     budgets: Vec<Budget>,
     icons: HashMap<String, String>,
-    #[serde(rename = "hasWeb")]
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebData {
     has_web: bool,
-    web: Option<Vec<ttg_storage::WebStat>>,
+    web: Vec<ttg_storage::WebStat>,
 }
 
 /// 数据查询只接受日期和应用短名。统计规则和历史对比均由 Rust 统一计算。
 fn read(engine: MutexGuard<'_, Engine>, query: &Query) -> Result<Data> {
     // 同时截取已落盘和待提交的两部分；释放写锁后再聚合，避免长查询中断采集。
     let reader = engine.store.reader()?;
-    let pending = engine.sampler.pending.clone();
+    let batch = &engine.sampler.pending;
+    let pending = Batch {
+        activities: batch.activities.clone(),
+        minutes: batch.minutes.clone(),
+        flows: batch.flows.clone(),
+        visits: Vec::new(),
+    };
     let prefs = engine.prefs.clone();
     let icon_cache = engine.icons.clone();
     drop(engine);
@@ -144,20 +152,39 @@ fn read(engine: MutexGuard<'_, Engine>, query: &Query) -> Result<Data> {
             }
         })
         .collect();
-    // 网页信息只按需交给网站页。概览、历史对比和应用 CSV 都不需要标题。
-    let web = if query.web {
-        Some(reader.web_report(period.span, p, &pending)?)
-    } else {
-        None
-    };
     Ok(Data {
-        has_web: query.web && (!pending.visits.is_empty() || reader.has_web_history()?),
-        web,
         report,
         previous,
         budgets,
         icons,
     })
+}
+
+/// 网站页单独读取一致性快照，长日期查询不扫描应用流量、不拷贝图标或计算额度。
+fn read_web(engine: MutexGuard<'_, Engine>, first: NaiveDate, last: NaiveDate) -> Result<WebData> {
+    let reader = engine.store.reader()?;
+    let prefs = engine.prefs.clone();
+    let pending = Batch {
+        visits: engine.sampler.pending.visits.clone(),
+        ..Batch::default()
+    };
+    drop(engine);
+    let period = Period::new(first, last, prefs.day_start)?;
+    Ok(WebData {
+        has_web: !pending.visits.is_empty() || reader.has_web_history()?,
+        web: reader.web_report(period.span, &prefs, &pending)?,
+    })
+}
+
+/// 网站明细只能通过专门命令取得，普通报表和导出路径不接受网页开关。
+#[tauri::command]
+pub async fn web_report(app: AppHandle, first: NaiveDate, last: NaiveDate) -> Response<WebData> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        read_web(lock(&state)?, first, last).map_err(error)
+    })
+    .await
+    .map_err(error)?
 }
 
 #[tauri::command]
@@ -312,8 +339,7 @@ pub async fn save_file(app: AppHandle, query: Option<Query>) -> Response<bool> {
         );
         let state = app.state::<AppState>();
         let mut s = state.lock().map_err(|_| anyhow::anyhow!("无法访问数据"))?;
-        if let Some(mut q) = query {
-            q.web = false;
+        if let Some(q) = query {
             let prefs = s.prefs.clone();
             let report = read(s, &q)?.report;
             let csv = export(&report, &prefs);
@@ -429,19 +455,18 @@ mod tests {
                 .observe_page(sample(i), vec![], 0, &engine.prefs, Some(page.clone()));
         }
         let state = AppState::new(engine);
-        let mut query = Query {
+        let query = Query {
             first: day,
             last: day,
             app: None,
             timeline: true,
             compare: false,
-            web: false,
         };
         let normal = read(state.lock().unwrap(), &query)?;
         let prefs = state.lock().unwrap().prefs.clone();
         let csv = export(&normal.report, &prefs);
-        assert!(normal.web.is_none());
-        assert!(!normal.has_web);
+        let payload = serde_json::to_value(&normal)?;
+        assert!(payload.get("web").is_none() && payload.get("hasWeb").is_none());
         assert_eq!(normal.report.total.screen, 2);
         assert!(csv.contains("chrome"));
         for text in ["desk.test", "My document", "secret=1"] {
@@ -449,10 +474,11 @@ mod tests {
             assert!(!serde_json::to_string(&normal)?.contains(text));
             assert!(!serde_json::to_string(&state.lock().unwrap().live())?.contains(text));
         }
-        query.web = true;
-        let detailed = read(state.lock().unwrap(), &query)?;
-        assert_eq!(detailed.web.as_ref().unwrap()[0].screen, 2);
-        assert_eq!(detailed.report.total.screen, 2);
+        let detailed = read_web(state.lock().unwrap(), day, day)?;
+        assert_eq!(detailed.web[0].screen, 2);
+        let payload = serde_json::to_value(&detailed)?;
+        assert!(payload.get("report").is_none() && payload.get("icons").is_none());
+        assert_eq!(payload.as_object().unwrap().len(), 2);
         assert!(detailed.has_web);
         {
             let mut engine = state.lock().unwrap();
@@ -462,10 +488,10 @@ mod tests {
                 .observe_page(sample(3), vec![], 0, &prefs, None);
             engine.flush()?;
         }
-        let cleared = read(state.lock().unwrap(), &query)?;
-        assert!(cleared.web.unwrap().is_empty());
+        let cleared = read_web(state.lock().unwrap(), day, day)?;
+        assert!(cleared.web.is_empty());
         assert!(!cleared.has_web);
-        assert_eq!(cleared.report.total.screen, 3);
+        assert_eq!(read(state.lock().unwrap(), &query)?.report.total.screen, 3);
         Ok(())
     }
 }

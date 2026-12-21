@@ -100,6 +100,7 @@ fn main() {
             commands::open_upgrade_backups,
             commands::live,
             commands::report,
+            commands::web_report,
             commands::configure,
             commands::configure_web,
             commands::toggle,

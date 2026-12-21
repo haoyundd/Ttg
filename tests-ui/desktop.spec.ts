@@ -180,6 +180,8 @@ async function open(
           command: string,
           args: {
             query: Query
+            first: string
+            last: string
             prefs: Settings
             autostart: boolean | null
             autoUpdates: boolean | null
@@ -213,7 +215,8 @@ async function open(
             state.serviceStatus = 'running'
             return
           }
-          if (command === 'live')
+          if (command === 'live') {
+            state.liveReads = String(Number(state.liveReads ?? 0) + 1)
             return {
               updates: {
                 attempted: config.prefs.autoUpdates ? start + 64000 : null,
@@ -262,17 +265,28 @@ async function open(
               appRateSeconds: mode === 'networkQuality' ? 0 : 3,
               rates: empty || config.prefs.paused ? [] : rates,
             }
-          if (command === 'report')
+          }
+          if (command === 'web_report') {
+            state.webReads = String(Number(state.webReads ?? 0) + 1)
+            if (Object.keys(args).sort().join() !== 'first,last') throw new Error('网站查询只接受日期')
+            const web = records.filter(
+              (r) =>
+                args.first <= '2026-12-18' &&
+                args.last >= '2026-12-18' &&
+                !config.prefs.rules[r.browser]?.hidden,
+            )
+            if (state.delayWeb === 'yes') {
+              await new Promise<void>((resolve) =>
+                document.addEventListener('finish-web', () => resolve(), { once: true }),
+              )
+              state.webReturned = 'yes'
+            }
+            return { hasWeb: records.length > 0, web }
+          }
+          if (command === 'report') {
+            state.reads = String(Number(state.reads ?? 0) + 1)
+            if ('web' in args.query) throw new Error('普通报表不能查询网站数据')
             return {
-              hasWeb: args.query.web && records.length > 0,
-              web: args.query.web
-                ? records.filter(
-                    (r) =>
-                      args.query.first <= '2026-12-18' &&
-                      args.query.last >= '2026-12-18' &&
-                      !config.prefs.rules[r.browser]?.hidden,
-                  )
-                : null,
               report: {
                 first: args.query.first,
                 last: args.query.last,
@@ -302,6 +316,7 @@ async function open(
                     },
                   ],
             }
+          }
           if (command === 'configure_web') {
             if (!config.prefs.started) throw new Error('请先完成首次设置')
             if (args.web.domains.some((v) => v.includes('/'))) throw new Error('请输入有效域名')
@@ -802,6 +817,49 @@ test('网站名单为空不能启用仅记录，非法网址会保留输入便�
   await page.getByRole('button', { name: '保存设置' }).click()
   await go(page, 6)
   await expect(page.locator('.web-status')).toContainText('记录具体网页')
+})
+
+test('网站与设置不扫描普通报表，离开后迟到的网站结果不能覆盖当前数据', async ({ page }) => {
+  await open(page, 'webHistory')
+  const root = page.locator('html')
+  await expect(root).toHaveAttribute('data-reads', '1')
+  await go(page, 5)
+  await expect(root).toHaveAttribute('data-reads', '1')
+  await root.evaluate((el) => el.setAttribute('data-delay-web', 'yes'))
+  await go(page, 6)
+  await expect(root).toHaveAttribute('data-web-reads', '1')
+  await expect(root).toHaveAttribute('data-reads', '1')
+  await go(page, 1)
+  await expect(page.locator('tbody')).toContainText('Chrome')
+  await page.evaluate(() => document.dispatchEvent(new Event('finish-web')))
+  await expect(root).toHaveAttribute('data-web-returned', 'yes')
+  await expect(page.locator('tbody')).toContainText('Chrome')
+  await expect(page.getByText('learn.example.com')).toHaveCount(0)
+  await root.evaluate((el) => el.removeAttribute('data-delay-web'))
+  await go(page, 6)
+  await expect(root).toHaveAttribute('data-web-reads', '2')
+  await expect(page.getByRole('listitem').first()).toContainText('learn.example.com')
+})
+
+test('隐藏时停止实时轮询，恢复后立即重取当日数据且不累积定时器', async ({ page }) => {
+  await page.clock.install()
+  await open(page)
+  // 模拟 WebView2 隐藏和恢复的可见性事件，仅改变本测试页面。
+  const visible = (shown: boolean) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: !value })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }, shown)
+  const root = page.locator('html')
+  await visible(false)
+  const reads = Number(await root.getAttribute('data-live-reads'))
+  const reports = Number(await root.getAttribute('data-reads'))
+  await page.clock.runFor(15000)
+  await expect(root).toHaveAttribute('data-live-reads', String(reads))
+  await visible(true)
+  await expect(root).toHaveAttribute('data-reads', String(reports + 1))
+  await page.clock.runFor(2000)
+  await expect(root).toHaveAttribute('data-live-reads', String(reads + 3))
 })
 
 test('网站和网页按真实标识分组，跨浏览器合并同一页并可独立筛选', async ({ page }) => {

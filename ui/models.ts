@@ -102,9 +102,11 @@ export interface Budget {
   limit: number
   available: boolean
 }
-export interface Data {
+export interface WebData {
   hasWeb: boolean
-  web: WebStat[] | null
+  web: WebStat[]
+}
+export interface Data {
   report: Usage
   previous: Totals | null
   budgets: Budget[]
@@ -139,7 +141,6 @@ export interface Live {
   lastAlert: string | null
 }
 export interface Query {
-  web: boolean
   first: string
   last: string
   timeline: boolean

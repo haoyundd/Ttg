@@ -1,6 +1,6 @@
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import type { Browser, Config, Data, Live, Page, Query, Row, Rule, Settings } from './models'
+import type { Browser, Config, Data, Live, Page, Query, Row, Rule, Settings, WebData } from './models'
 import { shift } from './format'
 
 // 首次预览只切换前端界面。保留用户勾选，确认开始前不写设置、不创建自启动项。
@@ -18,6 +18,7 @@ export const custom = ref({ first: '', last: '' })
 export const cfg = shallowRef<Config>()
 export const live = shallowRef<Live>()
 export const data = shallowRef<Data>()
+export const webData = shallowRef<WebData>()
 export const detail = ref('')
 export const busy = ref(false)
 export const error = ref('')
@@ -69,7 +70,6 @@ export const includesToday = computed(
 )
 export const query = computed<Query>(() => ({
   ...dateRange.value,
-  web: page.value === 'web',
   timeline: page.value === 'timeline',
   compare: page.value === 'report',
   app: null,
@@ -106,7 +106,7 @@ export function notify(text: string) {
 }
 export const go = (id: Page, browser: Browser | '' = '') => {
   // 离开网站页立即释放标题数据，避免等待下个报表响应时仍保留明细。
-  if (id !== 'web' && data.value?.web) data.value = { ...data.value, web: null, hasWeb: false }
+  if (id !== 'web') webData.value = undefined
   webBrowser.value = browser
   page.value = id
   detail.value = ''
@@ -120,13 +120,31 @@ export const focusSearch = async () => {
 
 // 报表请求带序号，快速切换页面、日期时丢弃过时结果。
 let generation = 0
+let lastQuery: Query | undefined
 export async function refresh() {
   if (!live.value || !cfg.value) return
   const seq = ++generation
+  const requested = query.value
+  lastQuery = requested
+  // 日期变化时不能把上一段记录挂在新的日期标题下。设置页只使用配置，无需重新扫描历史。
+  if (data.value?.report.first !== requested.first || data.value?.report.last !== requested.last) {
+    data.value = undefined
+  }
+  if (page.value === 'settings') {
+    data.value = undefined
+    loading.value = false
+    return
+  }
   loading.value = true
   try {
-    const result = await invoke<Data>('report', { query: query.value })
-    if (seq === generation) data.value = result
+    if (page.value === 'web') {
+      data.value = undefined
+      const result = await invoke<WebData>('web_report', { first: requested.first, last: requested.last })
+      if (seq === generation && page.value === 'web' && requested === query.value) webData.value = result
+    } else {
+      const result = await invoke<Data>('report', { query: requested })
+      if (seq === generation && requested === query.value) data.value = result
+    }
   } catch (e) {
     if (seq === generation) error.value = String(e)
   } finally {
@@ -134,27 +152,35 @@ export async function refresh() {
   }
 }
 export async function reload() {
+  polling = undefined
   const [config, state] = await Promise.all([invoke<Config>('config'), invoke<Live>('live')])
   cfg.value = config
   live.value = state
   await refresh()
 }
 let timer: number | undefined
-let polling = false
+let polling: symbol | undefined
 let ticks = 0
-async function poll() {
+// 暂停、设置保存或窗口隐藏会废弃进行中的读取，迟到的响应不能把界面状态改回去。
+async function poll(resumed = false) {
   if (polling || busy.value || document.hidden) return
-  polling = true
+  const token = Symbol()
+  polling = token
   try {
     const next = await invoke<Live>('live')
-    if (busy.value) return
+    if (polling !== token || busy.value) return
     const prior = live.value
-    live.value = next
     if (next.recording !== prior?.recording || next.started !== prior?.started) {
-      cfg.value = await invoke<Config>('config')
+      const config = await invoke<Config>('config')
+      if (polling !== token || busy.value) return
+      cfg.value = config
+      live.value = next
       await refresh()
-    } else if (
-      ++ticks % (singleDay.value ? 5 : 30) === 0 &&
+      return
+    }
+    live.value = next
+    if (
+      (resumed || ++ticks % (singleDay.value ? 5 : 30) === 0) &&
       includesToday.value &&
       next.recording &&
       !loading.value &&
@@ -163,9 +189,20 @@ async function poll() {
       await refresh()
     }
   } catch (e) {
-    error.value = String(e)
+    if (polling === token) error.value = String(e)
   } finally {
-    polling = false
+    if (polling === token) polling = undefined
+  }
+}
+
+// WebView 最小化时彻底停掉轮询。恢复时立即同步托盘操作和跨日后的数据。
+function visibilityChanged() {
+  window.clearInterval(timer)
+  timer = undefined
+  polling = undefined
+  if (!document.hidden) {
+    void poll(true)
+    timer = window.setInterval(poll, 1000)
   }
 }
 
@@ -173,23 +210,34 @@ export async function initialize() {
   try {
     error.value = ''
     await reload()
-    if (timer === undefined) timer = window.setInterval(poll, 1000)
+    document.addEventListener('visibilitychange', visibilityChanged)
+    if (timer === undefined && !document.hidden) timer = window.setInterval(poll, 1000)
   } catch (e) {
     error.value = String(e)
   }
 }
 export function dispose() {
+  document.removeEventListener('visibilitychange', visibilityChanged)
   window.clearInterval(timer)
   window.clearTimeout(noticeTimer)
+  timer = undefined
+  polling = undefined
+  generation++
+  webData.value = undefined
 }
-watch(query, () => {
-  void refresh()
+watch(query, (next, previous) => {
+  if (next.first !== previous.first || next.last !== previous.last) webData.value = undefined
+  // 首次载入和状态同步会主动刷新，不重复提交同一份报表请求。
+  if (next !== lastQuery) void refresh()
 })
 
 // 写操作只由明确的用户交互触发。异步失败时保留界面输入以便修改和重试。
 export async function action(fn: () => Promise<unknown>, message?: string) {
   if (busy.value) return false
   busy.value = true
+  polling = undefined
+  generation++
+  loading.value = false
   error.value = ''
   try {
     const result = await fn()
@@ -225,7 +273,7 @@ export function saveFile(backup = false) {
   return action(
     () =>
       invoke('save_file', {
-        query: backup ? null : { ...query.value, web: false, timeline: false, compare: false },
+        query: backup ? null : { ...query.value, timeline: false, compare: false },
       }),
     backup ? '数据库已备份' : 'CSV 已导出',
   )

@@ -17,7 +17,17 @@ import {
 import PanelBox from '../components/PanelBox.vue'
 import WebEmblem from '../components/WebEmblem.vue'
 import WebOptions from '../components/WebOptions.vue'
-import { action, busy, data, live, loading, prefs, webBrowser, welcome, singleDay } from '../session'
+import {
+  action,
+  busy,
+  webData as data,
+  live,
+  loading,
+  prefs,
+  webBrowser,
+  welcome,
+  singleDay,
+} from '../session'
 import { duration, clock, monthDay, percent, pad } from '../format'
 import {
   browserNames,
@@ -136,7 +146,10 @@ async function erase() {
   await action(
     async () => {
       const ok = await invoke<boolean>('clear_web', { host: target })
-      if (ok) back()
+      if (ok) {
+        data.value = undefined
+        back()
+      }
       return ok
     },
     target ? '已清除该网站的记录' : '已清除全部网站记录',

@@ -58,9 +58,11 @@ fn seed(engine: &mut Engine) -> anyhow::Result<()> {
 // 只驱动临时窗口的公开界面，不模拟接口响应。结果经测试窗口标题返回以便捕获渲染失败。
 const CHECK: &str = r#"
 window.addEventListener('DOMContentLoaded', async () => {
-  const find=(selector,text)=>new Promise(resolve=>{
+  // 原生命令失败时立即终止，不输出可能带路径的错误内容，也不空等超时。
+  const find=(selector,text)=>new Promise((resolve,reject)=>{
     const observer=new MutationObserver(check)
     function check(){
+      if(document.querySelector('.warning[role=alert]')){observer.disconnect();reject();return}
       const match=[...document.querySelectorAll(selector)].find(el=>el.textContent.includes(text))
       if(match){observer.disconnect();resolve(match)}
     }
@@ -114,6 +116,7 @@ fn webview_round_trip() -> anyhow::Result<()> {
             commands::config,
             commands::live,
             commands::report,
+            commands::web_report,
             commands::configure,
             commands::configure_web,
             commands::network_service_status
