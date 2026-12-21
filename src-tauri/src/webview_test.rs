@@ -78,6 +78,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     document.title='TTG-STEP-3';
     (await find('button','网站设置')).click();
     (await find('.web-choices button','仅记录域名')).click();
+    document.querySelector('input[name="active-only"]').click();
     (await find('dialog button','保存网站设置')).click()
     await find('.web-status','仅记录域名')
     // 非正式安装的测试程序不能获得可点击的提权入口，诊断仍需经真实 IPC 返回。
@@ -151,6 +152,7 @@ fn webview_round_trip() -> anyhow::Result<()> {
     assert!(ok.load(Ordering::Acquire), "页面或命令调用失败");
     let settings = Store::open(&path.join("usage.db"))?.settings()?;
     assert_eq!(settings.web.mode, WebMode::Sites);
+    assert!(settings.web.active_only);
     assert_eq!(settings.auto_updates, Some(true));
     assert!(settings.paused);
     Ok(())

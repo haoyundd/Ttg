@@ -90,6 +90,20 @@ button.web-delete {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.web-basis {
+  gap: 12px;
+  font-size: 12px;
+}
+.web-active-only {
+  margin-top: 14px;
+  gap: 12px;
+  cursor: pointer;
+  line-height: 1.5;
+}
+.web-active-only small {
+  display: block;
+  color: var(--muted);
+}
 .web-summary {
   background-color: #403d35;
   color: #fff8e6;

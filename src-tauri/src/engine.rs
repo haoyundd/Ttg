@@ -276,6 +276,11 @@ impl Engine {
         if !window.state.lit() || !can_read_browser(&self.prefs, &window.app) {
             return None;
         }
+        // 空闲时在调用 UI 自动化之前退出，避免读取标题、地址或启动额外的 COM 工作线程。
+        if !self.prefs.web.records(window.state) {
+            self.web_status = "inactive";
+            return None;
+        }
         self.web_status = match self
             .browser
             .read(&self.prefs, &window.app, pid, &self.web_salt)

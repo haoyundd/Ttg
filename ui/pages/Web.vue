@@ -19,7 +19,17 @@ import WebEmblem from '../components/WebEmblem.vue'
 import WebOptions from '../components/WebOptions.vue'
 import { action, busy, data, live, loading, prefs, webBrowser, welcome, singleDay } from '../session'
 import { duration, clock, monthDay, percent, pad } from '../format'
-import { browserNames, groupVisits, pageLabel, webModes } from '../web'
+import {
+  browserNames,
+  groupVisits,
+  pageLabel,
+  preferredMetric,
+  rememberMetric,
+  webModes,
+  webSeconds,
+  type WebGroup,
+  type WebMetric,
+} from '../web'
 import type { WebMode } from '../models'
 
 const mode = computed(() => prefs.value!.web.mode)
@@ -29,7 +39,10 @@ const host = ref('')
 const byPage = ref(false)
 const pages = computed(() => !!host.value || byPage.value)
 const search = ref('')
-const sort = ref<'screen' | 'active' | 'lastSeen' | 'segments'>('screen')
+const metric = ref<WebMetric>(preferredMetric())
+const secondary = computed<WebMetric>(() => (metric.value === 'active' ? 'screen' : 'active'))
+const metricNames = { active: '活跃', screen: '前台' }
+const sort = ref<'time' | 'lastSeen' | 'segments'>('time')
 const limit = ref(50)
 
 // 识别状态仅显示上一次结果，不把地址写入全局标题、托盘或通知。
@@ -40,6 +53,8 @@ const status = computed(() => {
       return '不会读取浏览器地址栏'
     case 'paused':
       return '已随主记录暂停'
+    case 'inactive':
+      return '上次未检测到活跃输入，已跳过'
     case 'observed':
       return s.lastWeb
         ? '最近识别 ' + monthDay(s.lastWeb) + ' ' + clock(s.lastWeb, true)
@@ -61,11 +76,15 @@ const filters = computed(() => {
       (!q || r.host.includes(q) || r.title.toLowerCase().includes(q)),
   )
 })
-const groups = computed(() =>
-  groupVisits(filters.value, pages.value).sort(
-    (a, b) => b[sort.value] - a[sort.value] || b.screen - a.screen || a.key.localeCompare(b.key),
-  ),
-)
+// 排名、时长和比例取同一口径。未知时长排在确认为零的行之后。
+const groups = computed(() => {
+  const order = sort.value
+  const score = (item: WebGroup) =>
+    order === 'time' ? (webSeconds(item, metric.value) ?? -1) : item[order]
+  return groupVisits(filters.value, pages.value).sort(
+    (a, b) => score(b) - score(a) || b.screen - a.screen || a.key.localeCompare(b.key),
+  )
+})
 const summary = computed(() => {
   let screen = 0,
     active = 0,
@@ -88,7 +107,15 @@ const hidden = computed(() =>
     : prefs.value?.rules.chrome?.hidden && prefs.value?.rules.msedge?.hidden,
 )
 
-watch([host, byPage, webBrowser, search, sort], () => {
+// 没有活跃分母时不画比例条，避免空闲/缺测显示成「小于 1%」。
+function share(seconds: number | null) {
+  const base = summary.value[metric.value]
+  if (!base || seconds === null) return '—'
+  if (!seconds) return '0%'
+  return (percent(seconds, base) || '<1') + '%'
+}
+watch(metric, rememberMetric)
+watch([host, byPage, webBrowser, search, sort, metric], () => {
   limit.value = 50
 })
 // 进入域名明细时保留所选浏览器和日期。
@@ -122,6 +149,7 @@ async function erase() {
     <div class="web-status raised row">
       <i class="lamp" :class="{ active: mode !== 'off' && live?.recording }" />
       <strong>{{ webModes[mode] }}</strong>
+      <span v-if="mode !== 'off' && prefs?.web.activeOnly" class="badge active">仅活跃</span>
       <span class="web-readout">{{ status }}</span>
       <span class="spacer" />
       <span v-if="mode !== 'off' && prefs?.web.domains.length" class="web-policy"
@@ -223,21 +251,40 @@ async function erase() {
             <option value="msedge">Edge</option>
           </select>
           <select v-model="sort" aria-label="网站排序">
-            <option value="screen">前台时长优先</option>
-            <option value="active">活跃时间优先</option>
+            <option value="time">{{ metricNames[metric] }}时长优先</option>
             <option value="segments">片段数优先</option>
             <option value="lastSeen">最近使用优先</option>
           </select>
         </div>
         <template v-if="groups.length">
+          <div class="web-basis row wrap">
+            <div class="segmented" role="group" aria-label="网页时长口径">
+              <button
+                v-for="key in ['active', 'screen'] as const"
+                :key="key"
+                :class="{ selected: metric === key }"
+                :aria-pressed="metric === key"
+                @click="metric = key"
+              >
+                {{ metricNames[key] }}时长
+              </button>
+            </div>
+            <span class="muted">{{
+              metric === 'active'
+                ? '按记录时的输入状态统计，扣除空闲和输入未知的时段。'
+                : '包含已记录的空闲时段，适合回顾阅读和视频。'
+            }}</span>
+          </div>
           <section class="web-summary" aria-label="当前筛选汇总">
             <div class="web-total">
-              <span>前台总时长</span><strong>{{ duration(summary.screen, true) }}</strong>
+              <span>{{ metricNames[metric] }}总时长</span
+              ><strong>{{ duration(webSeconds(summary, metric), true) }}</strong>
             </div>
             <div class="web-split">
               <div class="row">
                 <span
-                  >活跃 <b>{{ duration(detailsKnown ? summary.active : null, true) }}</b></span
+                  >{{ metricNames[secondary] }}
+                  <b>{{ duration(webSeconds(summary, secondary), true) }}</b></span
                 >
                 <span
                   >空闲 <b>{{ duration(detailsKnown ? summary.idle : null, true) }}</b></span
@@ -270,8 +317,11 @@ async function erase() {
           </div>
           <div class="web-list inset" role="list" aria-label="时间排行">
             <div class="web-entry web-columns" aria-hidden="true">
-              <span>{{ pages ? '网页标题 / 域名' : '网站域名 / 浏览器' }}</span><span>前台占比</span
-              ><span>前台时长</span> <span>活跃</span><span>片段</span><span>最近使用</span>
+              <span>{{ pages ? '网页标题 / 域名' : '网站域名 / 浏览器' }}</span><span
+                >{{ metricNames[metric] }}占比</span
+              ><span>{{ metricNames[metric] }}时长</span> <span>{{ metricNames[secondary] }}</span><span
+                >片段</span
+              ><span>最近使用</span>
             </div>
             <div v-for="(r, i) in groups.slice(0, limit)" :key="r.key" class="web-entry" role="listitem">
               <div class="row web-name">
@@ -310,13 +360,18 @@ async function erase() {
                 </button>
               </div>
               <div class="web-share">
-                <div><i :style="{ width: (100 * r.screen) / summary.screen + '%' }" /></div>
-                <span>{{ percent(r.screen, summary.screen) || '<1' }}%</span>
+                <div>
+                  <i
+                    v-if="r[metric] && summary[metric]"
+                    :style="{ width: (100 * r[metric]) / summary[metric] + '%' }"
+                  />
+                </div>
+                <span>{{ share(webSeconds(r, metric)) }}</span>
               </div>
               <b :title="'空闲 ' + duration(r.active + r.idle ? r.idle : null, true)">{{
-                duration(r.screen, true)
+                duration(webSeconds(r, metric), true)
               }}</b>
-              <span>{{ duration(r.active + r.idle ? r.active : null, true) }}</span>
+              <span>{{ duration(webSeconds(r, secondary), true) }}</span>
               <span>{{ r.segments }}</span>
               <span
                 >{{ singleDay ? '' : monthDay(r.lastSeen - 1) + ' ' }}{{ clock(r.lastSeen - 1) }}</span

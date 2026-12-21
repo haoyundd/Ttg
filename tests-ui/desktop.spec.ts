@@ -14,6 +14,7 @@ async function open(
     | 'updateError'
     | 'history'
     | 'webHistory'
+    | 'webNight'
     | 'webDuplicates'
     | 'offline'
     | 'empty'
@@ -24,7 +25,7 @@ async function open(
   const sample = [mode, version]
   await page.addInitScript((fixture) => {
     const [mode, version] = fixture
-    const webSample = mode === 'webHistory' || mode === 'webDuplicates'
+    const webSample = mode === 'webHistory' || mode === 'webDuplicates' || mode === 'webNight'
     const empty = mode === 'empty' || mode === 'fresh'
     const start = Date.parse('2026-12-18T00:00:00+08:00') / 1000
     const names = [
@@ -70,7 +71,7 @@ async function open(
         dailyMib: 10240,
         monthlyMib: 0,
         network: true,
-        web: { mode: webSample ? 'pages' : 'off', domains: [], onlyListed: false },
+        web: { mode: webSample ? 'pages' : 'off', domains: [], onlyListed: false, activeOnly: false },
         rules: Object.fromEntries(entries),
       } as Settings,
     }
@@ -156,6 +157,11 @@ async function open(
     if (mode === 'webDuplicates') {
       records[2].title = records[0].title
       records[5].title = '很长的标题'.repeat(30)
+    }
+    if (mode === 'webNight') {
+      // 长时间放着视频页未操作，另有一条只有前台时间、输入状态完全未知的记录。
+      Object.assign(records[4], { screen: 32400, active: 0, idle: 32400 })
+      records[8].idle = 0
     }
     // 用浏览器内存模拟服务状态，不在界面验收中启动服务或产生 UAC 提示。
     const status = () =>
@@ -803,6 +809,55 @@ test('网站和网页按真实标识分组，跨浏览器合并同一页并可�
   await expect(page.locator('.web-empty')).toContainText('还没有网站记录')
   await page.getByRole('button', { name: '后一天' }).click()
   await expect(items).toHaveCount(8)
+})
+
+test('网页时长切换同步总数、排序、占比，空闲和输入未知不混淆', async ({ page }) => {
+  await open(page, 'webNight')
+  await go(page, 6)
+  const items = page.getByRole('listitem')
+  const total = page.locator('.web-total')
+  const basis = page.getByRole('group', { name: '网页时长口径' })
+  const search = page.getByLabel('搜索域名或标题')
+  await expect(total).toContainText('活跃总时长')
+  await expect(total).toContainText('01:17:15')
+  await expect(items.first()).toContainText('learn.example.com')
+  await expect(items.filter({ hasText: 'video.example.com' }).locator('.web-share')).toHaveText('0%')
+  await search.fill('video.example.com')
+  await expect(total).toContainText('00:00:00')
+  await expect(items.first().locator('.web-share')).toHaveText('—')
+  await search.fill('example.net')
+  await expect(total).toContainText('—')
+  await search.fill('')
+  await basis.getByText('前台时长').click()
+  await expect(items.first()).toContainText('video.example.com')
+  await expect(items.first().locator('.web-share')).toHaveText('84%')
+  await items.first().getByRole('button').click()
+  await expect(total).toContainText('09:00:00')
+  await go(page, 0)
+  await go(page, 6)
+  await expect(basis.getByText('前台时长')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.web-status')).not.toContainText('仅活跃')
+})
+
+test('只记录活跃时段需保存才生效，切换时长口径不改变授权和历史', async ({ page }) => {
+  await open(page, 'webHistory')
+  await go(page, 6)
+  const options = page.getByRole('button', { name: '网站设置' })
+  const check = page.getByRole('checkbox', { name: /只记录活跃时段/ })
+  const dialog = page.getByRole('dialog')
+  await options.click()
+  await expect(check).not.toBeChecked()
+  await check.check()
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await options.click()
+  await expect(check).not.toBeChecked()
+  await check.check()
+  await dialog.getByRole('button', { name: '保存网站设置' }).click()
+  await expect(page.locator('.web-status')).toContainText('仅活跃')
+  await page.getByRole('button', { name: '前台时长', exact: true }).click()
+  await expect(page.locator('.web-total')).toContainText('02:23:44')
+  await options.click()
+  await expect(check).toBeChecked()
 })
 
 test('停用后保留历史，清除指定域名和全部网站互不混淆', async ({ page }) => {

@@ -93,6 +93,7 @@ fn v4_upgrade_and_consistent_restore_keep_known_measurements_and_choices() -> Re
         assert_eq!(prefs.idle_minutes, 7);
         assert_eq!(prefs.web.mode == WebMode::Pages, with_web);
         assert_eq!(prefs.auto_updates, None);
+        assert!(!prefs.web.active_only, "旧库应保留前台统计规则");
         assert!(
             !dir.path().join(BACKUP_DIR).exists(),
             "同格式不应创建自动快照"
@@ -104,6 +105,7 @@ fn v4_upgrade_and_consistent_restore_keep_known_measurements_and_choices() -> Re
         drop(old);
         let mut selected = prefs.clone();
         selected.auto_updates = Some(false);
+        selected.web.active_only = true;
         store.save_settings(&selected)?;
         drop(store);
         let mut reopened = Store::open(&path)?;

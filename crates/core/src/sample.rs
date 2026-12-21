@@ -98,7 +98,7 @@ impl Sampler {
                 });
             } else {
                 if let Some(page) = previous_page
-                    && prev.window.state.lit()
+                    && prefs.web.records(prev.window.state)
                     && can_read_browser(prefs, &prev.window.app)
                     && prefs.web.permits(&page.host)
                     && (prefs.web.mode == WebMode::Pages
@@ -178,7 +178,7 @@ impl Sampler {
         if !now.live {
             self.network_start = None;
         }
-        if now.window.state.lit() && can_read_browser(prefs, &now.window.app) {
+        if prefs.web.records(now.window.state) && can_read_browser(prefs, &now.window.app) {
             self.last_page = page;
         }
         self.last.get_or_insert(now);

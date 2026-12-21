@@ -7,6 +7,32 @@ export const webModes: Record<WebMode, string> = {
 }
 export const browserNames: Record<Browser, string> = { chrome: 'Chrome', msedge: 'Edge' }
 
+// 展示口径独立于采集授权。本机只缓存一个选项，不保存浏览器、搜索词或网页数据。
+export type WebMetric = 'active' | 'screen'
+const metricKey = 'ttg.web.metric'
+export function preferredMetric(): WebMetric {
+  try {
+    return localStorage.getItem(metricKey) === 'screen' ? 'screen' : 'active'
+  } catch {
+    return 'active'
+  }
+}
+
+// 系统策略禁止本地存储时仍允许在当前窗口切换。
+export function rememberMetric(metric: WebMetric) {
+  try {
+    localStorage.setItem(metricKey, metric)
+  } catch {
+    // 不影响统计数据或用户之前保存的采集权限。
+  }
+}
+
+// 输入状态全部未知时显示缺测。确实只处于空闲的页面可显示零活跃秒数。
+export function webSeconds(item: Pick<WebStat, 'screen' | 'active' | 'idle'>, metric: WebMetric) {
+  if (metric === 'screen') return item.screen
+  return item.active + item.idle > 0 ? item.active : null
+}
+
 export interface WebGroup {
   key: string
   host: string

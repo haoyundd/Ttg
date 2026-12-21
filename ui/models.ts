@@ -15,6 +15,7 @@ export type WebMode = 'off' | 'sites' | 'pages'
 export type Browser = 'chrome' | 'msedge'
 export interface WebSettings {
   mode: WebMode
+  activeOnly: boolean
   onlyListed: boolean
   domains: string[]
 }
@@ -121,7 +122,7 @@ export interface Live {
     unavailable: boolean
     pending: Release | null
   }
-  webStatus: 'off' | 'paused' | 'waiting' | 'observed' | 'skipped' | 'unavailable'
+  webStatus: 'off' | 'paused' | 'inactive' | 'waiting' | 'observed' | 'skipped' | 'unavailable'
   lastWeb: number | null
   recording: boolean
   started: boolean

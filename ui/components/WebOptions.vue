@@ -11,6 +11,7 @@ const emit = defineEmits<{ close: [] }>()
 const current = prefs.value!.web
 const mode = ref(props.initial ?? current.mode)
 const only = ref(current.onlyListed)
+const activeOnly = ref(current.activeOnly)
 const input = ref(current.domains.join('\n'))
 const choices = [
   { mode: 'off', icon: CircleSlash, detail: '保留历史，停止识别' },
@@ -35,7 +36,12 @@ function close() {
 // 使用独立命令，避免临时对话框提交设置页中尚未保存的其他修改。
 async function submit() {
   if (missing.value || welcome.value.preview) return
-  const web: WebSettings = { mode: mode.value, onlyListed: only.value, domains: domains.value }
+  const web: WebSettings = {
+    mode: mode.value,
+    activeOnly: activeOnly.value,
+    onlyListed: only.value,
+    domains: domains.value,
+  }
   if (await action(() => invoke('configure_web', { web }), '网站设置已保存')) close()
 }
 </script>
@@ -71,6 +77,19 @@ async function submit() {
         }}</span>
       </div>
       <template v-if="mode !== 'off'">
+        <label class="web-active-only row">
+          <input v-model="activeOnly" type="checkbox" name="active-only" />
+          <span
+            >只记录活跃时段
+            <small
+              >连续
+              {{
+                prefs?.idleMinutes
+              }}
+              分钟无操作或无法确认输入状态时，暂停读取网页。看视频或长时间阅读时建议关闭此项。</small
+            >
+          </span>
+        </label>
         <div class="row web-list-head">
           <h3>网站名单</h3>
           <span class="spacer" />

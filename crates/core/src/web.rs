@@ -19,11 +19,18 @@ pub enum WebMode {
 #[serde(default, rename_all = "camelCase")]
 pub struct WebSettings {
     pub mode: WebMode,
+    /// 仅在用户选择后跳过空闲时段。旧记录和升级前的前台计时规则不变。
+    pub active_only: bool,
     pub only_listed: bool,
     pub domains: Vec<String>,
 }
 
 impl WebSettings {
+    /// 读取地址栏和写入网页时段共用此规则。输入状态未知时不能推断为活跃。
+    pub fn records(&self, state: Presence) -> bool {
+        self.mode != WebMode::Off && state.lit() && (!self.active_only || state == Presence::Active)
+    }
+
     /// 不允许把用户复制的整条网址、凭证或查询参数当成名单项持久化。
     pub fn validate(&self) -> Result<()> {
         ensure!(self.domains.len() <= 256, "网站名单最多包含 256 个域名");

@@ -227,6 +227,77 @@ fn sample(at: i64, app: &str, state: Presence) -> Sample {
 }
 
 #[test]
+fn active_only_keeps_browser_time_but_skips_idle_unknown_and_resumes_on_the_new_page() {
+    let mut prefs = enabled(WebMode::Pages);
+    prefs.web.active_only = true;
+    let mut sampler = Sampler::default();
+    // 注入多余的网页来验证落库前的第二道检查。跳过的时段不应串进新标题。
+    for (at, state) in [
+        Presence::Active,
+        Presence::Idle,
+        Presence::Idle,
+        Presence::InputUnknown,
+        Presence::Active,
+        Presence::Off,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let current = page("reader.test/unit", &format!("合成课程{at}"));
+        sampler.observe_page(
+            sample(120 + at as i64, "chrome", state),
+            vec![],
+            0,
+            &prefs,
+            Some(current),
+        );
+    }
+    let visits = &sampler.pending.visits;
+    assert_eq!(visits.len(), 2);
+    assert_eq!(
+        (
+            visits[0].start,
+            visits[0].end,
+            visits[0].page.title.as_str()
+        ),
+        (120, 121, "合成课程0")
+    );
+    assert_eq!(
+        (
+            visits[1].start,
+            visits[1].end,
+            visits[1].page.title.as_str()
+        ),
+        (124, 125, "合成课程4")
+    );
+    assert_eq!(
+        sampler
+            .pending
+            .activities
+            .iter()
+            .map(|x| x.end - x.start)
+            .sum::<i64>(),
+        5
+    );
+    assert_eq!(sampler.pending.minutes[&120].observed, 5);
+}
+
+#[test]
+fn web_activity_policy_never_counts_a_locked_screen() {
+    let mut web = enabled(WebMode::Sites).web;
+    for strict in [false, true] {
+        web.active_only = strict;
+        assert!(web.records(Presence::Active));
+        assert_eq!(web.records(Presence::Idle), !strict);
+        assert_eq!(web.records(Presence::InputUnknown), !strict);
+        assert!(!web.records(Presence::Off));
+        assert!(!web.records(Presence::DisplayUnknown));
+    }
+    web.mode = WebMode::Off;
+    assert!(!web.records(Presence::Active));
+}
+
+#[test]
 fn visits_partition_browser_time_without_inflating_screen_totals() {
     let mut s = Sampler::default();
     let p = enabled(WebMode::Pages);
